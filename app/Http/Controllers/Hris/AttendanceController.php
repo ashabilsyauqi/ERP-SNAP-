@@ -142,23 +142,51 @@ class AttendanceController extends Controller
             return response()->json(['success' => false, 'message' => "Wajah '{$employee->full_name}' belum didaftarkan. Registrasi foto wajah dulu di menu Data Karyawan."], 422);
         }
 
-        // Validasi ketat biometrik wajah (Threshold Euclidean <= 0.40 / Skor >= 60%)
+        // Validasi ketat biometrik wajah (Threshold Euclidean <= 0.43 / Skor >= 57% + cek ambiguitas antar karyawan cabang)
+        $maxDistance = 0.43;
+        $minScorePct = 57.0;
+        $minMargin = 0.06;
         $verifiedScore = (float) $validated['face_score'];
         if (!empty($validated['face_descriptor']) && is_array($validated['face_descriptor'])) {
             $liveVec = array_map('floatval', $validated['face_descriptor']);
             $minDistance = $this->computeMinFaceDistance($liveVec, $employee->face_descriptors_array);
-            if ($minDistance === null || $minDistance > 0.40) {
+            if ($minDistance === null || $minDistance > $maxDistance) {
                 $pct = $minDistance !== null ? max(0, round((1 - $minDistance) * 100)) : 0;
                 return response()->json([
                     'success' => false,
-                    'message' => "Verifikasi wajah DITOLAK! Wajah tidak cocok dengan {$employee->full_name} (kemiripan {$pct}%, minimal wajib 60%). Pastikan orang yang bersangkutan berdiri sendiri menghadap kamera.",
+                    'message' => "Verifikasi wajah DITOLAK! Wajah tidak cocok dengan {$employee->full_name} (kemiripan {$pct}%, minimal wajib 57%). Pastikan orang yang bersangkutan berdiri sendiri menghadap kamera.",
                 ], 422);
             }
-            $verifiedScore = max(60.0, min(99.0, round((1 - $minDistance) * 100, 1)));
-        } elseif ($verifiedScore < 60.0) {
+
+            // Anti-spoof cross-check terhadap karyawan aktif lain di cabang yang sama
+            $otherEmployees = Employee::where('branch_id', $branch->id)
+                ->where('is_active', true)
+                ->where('id', '!=', $employee->id)
+                ->whereNotNull('face_descriptors')
+                ->get();
+
+            $closestOtherDist = null;
+            $closestOtherName = null;
+            foreach ($otherEmployees as $other) {
+                $otherDist = $this->computeMinFaceDistance($liveVec, $other->face_descriptors_array);
+                if ($otherDist !== null && ($closestOtherDist === null || $otherDist < $closestOtherDist)) {
+                    $closestOtherDist = $otherDist;
+                    $closestOtherName = $other->full_name;
+                }
+            }
+
+            if ($closestOtherDist !== null && ($closestOtherDist <= $minDistance || ($closestOtherDist - $minDistance) < $minMargin)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Verifikasi wajah DITOLAK! Wajah terlalu mirip/ambigu dengan {$closestOtherName}. Pastikan pencahayaan terang dan wajah menghadap lurus ke kamera.",
+                ], 422);
+            }
+
+            $verifiedScore = max($minScorePct, min(99.0, round((1 - $minDistance) * 100, 1)));
+        } elseif ($verifiedScore < $minScorePct) {
             return response()->json([
                 'success' => false,
-                'message' => "Verifikasi wajah DITOLAK! Kemiripan wajah terlalu rendah (" . round($verifiedScore) . "%, minimal wajib 60%).",
+                'message' => "Verifikasi wajah DITOLAK! Kemiripan wajah terlalu rendah (" . round($verifiedScore) . "%, minimal wajib 57%).",
             ], 422);
         }
 

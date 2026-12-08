@@ -381,12 +381,15 @@
                 <!-- Live Camera Container -->
                 <div class="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800" style="aspect-ratio: 16/10;">
                     <video id="enrollVideo" autoplay muted playsinline class="w-full h-full object-cover" style="transform: scaleX(-1);"></video>
-                    <canvas id="enrollOverlay" class="position-absolute top-0 start-0 w-full h-full" style="transform: scaleX(-1); pointer-events: none;"></canvas>
+                    <canvas id="enrollOverlay" class="position-absolute top-0 start-0 w-full h-full object-cover" style="transform: scaleX(-1); pointer-events: none;"></canvas>
 
                     <template x-if="!cameraReady">
                         <div class="position-absolute inset-0 flex flex-col items-center justify-center text-slate-300 p-4 text-center" style="background: rgba(2,6,23,0.85);">
                             <i class="fa-solid fa-video-slash fs-2 mb-2 text-slate-500"></i>
-                            <div class="text-xs fw-semibold" x-text="cameraError || 'Mengaktifkan kamera PC...'"></div>
+                            <div class="text-xs fw-semibold mb-2" x-text="cameraError || 'Mengaktifkan kamera PC...'"></div>
+                            <button type="button" @click="startCamera()" class="btn btn-sm btn-primary">
+                                <i class="fa-solid fa-video me-1"></i> Coba Aktifkan Kamera
+                            </button>
                         </div>
                     </template>
                 </div>
@@ -464,6 +467,7 @@ function hrisEmployeesApp() {
         faceModalOpen: false,
         faceTarget: null,
         modelsLoaded: false,
+        detectorEngine: 'ssd',
         cameraReady: false,
         cameraError: '',
         statusText: 'Memuat AI Face Recognition...',
@@ -472,7 +476,6 @@ function hrisEmployeesApp() {
         mediaStream: null,
         capturedDescriptors: [],
         capturedPreviews: [],
-        detectTimer: null,
 
         openAddModal() {
             this.isEditing = false;
@@ -539,8 +542,10 @@ function hrisEmployeesApp() {
             this.faceModalOpen = true;
 
             await this.$nextTick();
-            await this.ensureModelsLoaded();
-            await this.startCamera();
+            await Promise.all([
+                this.ensureModelsLoaded(),
+                this.startCamera(),
+            ]);
         },
 
         closeFaceModal() {
@@ -549,20 +554,34 @@ function hrisEmployeesApp() {
         },
 
         async ensureModelsLoaded() {
+            if (typeof window.faceapi === 'undefined') {
+                this.statusText = 'Gagal memuat face-api.js! Silakan refresh halaman (Ctrl+F5).';
+                return;
+            }
             if (this.modelsLoaded) {
-                this.statusText = 'AI siap! Posisikan wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
+                this.statusText = 'AI HD siap! Posisikan 1 wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
                 return;
             }
             try {
-                this.statusText = 'Memuat model deteksi wajah (offline/lokal)...';
+                this.statusText = 'Memuat model deteksi wajah HD (offline/lokal)...';
                 const modelUrl = '{{ asset('vendor/face-api/models') }}';
-                await Promise.all([
-                    faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
-                    faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
-                    faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
-                ]);
+                try {
+                    await Promise.all([
+                        faceapi.nets.ssdMobilenetv1.loadFromUri(modelUrl),
+                        faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
+                        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
+                    ]);
+                    this.detectorEngine = 'ssd';
+                } catch (_) {
+                    await Promise.all([
+                        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
+                        faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
+                        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
+                    ]);
+                    this.detectorEngine = 'tiny';
+                }
                 this.modelsLoaded = true;
-                this.statusText = 'AI siap! Posisikan wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
+                this.statusText = 'AI HD siap! Posisikan 1 wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
             } catch (e) {
                 this.statusText = 'Gagal memuat model AI wajah: ' + e.message;
             }
@@ -576,82 +595,128 @@ function hrisEmployeesApp() {
                 this.cameraError = 'Kamera tidak tersedia di browser ini. Anda tetap bisa gunakan tombol Upload Foto.';
                 return;
             }
-            try {
-                this.mediaStream = await navigator.mediaDevices.getUserMedia({
-                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-                    audio: false
-                });
-                video.srcObject = this.mediaStream;
-                await video.play();
-                this.cameraReady = true;
-            } catch (e) {
-                this.cameraReady = false;
-                this.cameraError = 'Izin kamera ditolak atau webcam tidak terpasang (' + e.message + '). Gunakan Upload Foto jika perlu.';
+
+            const constraintCandidates = [
+                { video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false },
+                { video: { facingMode: 'user' }, audio: false },
+                { video: true, audio: false },
+            ];
+
+            let lastErr = null;
+            for (const constraints of constraintCandidates) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    this.mediaStream = stream;
+                    video.srcObject = stream;
+                    await video.play();
+                    const ready = await new Promise((resolve) => {
+                        if (video.readyState >= 2 && video.videoWidth > 0) return resolve(true);
+                        let done = false;
+                        const finish = (ok) => {
+                            if (done) return;
+                            done = true;
+                            clearInterval(poll);
+                            clearTimeout(tm);
+                            resolve(ok);
+                        };
+                        const poll = setInterval(() => { if (video.videoWidth > 0) finish(true); }, 80);
+                        const tm = setTimeout(() => finish(video.videoWidth > 0), 3000);
+                    });
+                    if (!ready) throw new Error('Webcam terbuka tetapi tidak mengirim frame.');
+                    this.cameraReady = true;
+                    this.cameraError = '';
+                    return;
+                } catch (e) {
+                    lastErr = e;
+                    this.stopCamera();
+                    if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) break;
+                }
             }
+
+            this.cameraReady = false;
+            const msg = lastErr ? (lastErr.message || lastErr.name) : 'Kamera gagal dibuka';
+            this.cameraError = 'Kamera tidak dapat dibuka (' + msg + '). Gunakan Upload Foto jika perlu.';
         },
 
         stopCamera() {
-            if (this.detectTimer) {
-                clearInterval(this.detectTimer);
-                this.detectTimer = null;
-            }
             if (this.mediaStream) {
-                this.mediaStream.getTracks().forEach(t => t.stop());
+                try {
+                    this.mediaStream.getTracks().forEach(t => t.stop());
+                } catch (_) {}
                 this.mediaStream = null;
+            }
+            const overlay = document.getElementById('enrollOverlay');
+            if (overlay) {
+                overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
             }
             this.cameraReady = false;
         },
 
-        startLiveBoxPreview() {
-            const video = document.getElementById('enrollVideo');
-            const overlay = document.getElementById('enrollOverlay');
-            if (!video || !overlay) return;
+        async detectFacesOnSource(source) {
+            if (this.detectorEngine === 'ssd') {
+                const opts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 });
+                return await faceapi
+                    .detectAllFaces(source, opts)
+                    .withFaceLandmarks()
+                    .withFaceDescriptors();
+            }
+            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
+            return await faceapi
+                .detectAllFaces(source, opts)
+                .withFaceLandmarks(true)
+                .withFaceDescriptors();
+        },
 
-            this.detectTimer = setInterval(async () => {
-                if (!this.modelsLoaded || !this.cameraReady || video.paused || video.readyState < 2) return;
-                try {
-                    const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
-                    const det = await faceapi.detectSingleFace(video, opts);
-                    overlay.width = video.videoWidth;
-                    overlay.height = video.videoHeight;
-                    const ctx = overlay.getContext('2d');
-                    ctx.clearRect(0, 0, overlay.width, overlay.height);
-                    if (det) {
-                        const b = det.box;
-                        ctx.strokeStyle = '#10b981';
-                        ctx.lineWidth = 3;
-                        ctx.strokeRect(b.x, b.y, b.width, b.height);
-                    }
-                } catch (_) {}
-            }, 350);
+        filterForegroundFaces(detections) {
+            if (!detections || detections.length <= 1) return detections || [];
+            const sorted = [...detections].sort((a, b) => (b.detection.box.width * b.detection.box.height) - (a.detection.box.width * a.detection.box.height));
+            const primaryWidth = sorted[0].detection.box.width;
+            return sorted.filter(d => d.detection.box.width >= primaryWidth * 0.48);
         },
 
         async captureFaceSample() {
             if (!this.modelsLoaded || !this.cameraReady) return;
             const video = document.getElementById('enrollVideo');
+            if (!video || video.readyState < 2 || !video.videoWidth) {
+                this.statusText = 'Kamera belum mengirim gambar. Klik Coba Aktifkan Kamera.';
+                return;
+            }
             this.capturing = true;
-            this.statusText = 'Mengekstrak 128 titik biometrik wajah...';
+            this.statusText = 'Mengekstrak 128 titik biometrik wajah HD...';
             try {
-                const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
-                const result = await faceapi
-                    .detectSingleFace(video, opts)
-                    .withFaceLandmarks(true)
-                    .withFaceDescriptor();
-
-                if (!result) {
-                    this.statusText = 'Wajah tidak terdeteksi! Pastikan pencahayaan cukup dan wajah menghadap kamera.';
-                    return;
-                }
-
                 const snapCanvas = document.createElement('canvas');
                 snapCanvas.width = video.videoWidth || 640;
                 snapCanvas.height = video.videoHeight || 480;
-                const sctx = snapCanvas.getContext('2d');
-                sctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+                snapCanvas.getContext('2d').drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+
+                const rawDetections = await this.detectFacesOnSource(snapCanvas);
+                const foreground = this.filterForegroundFaces(rawDetections);
+
+                if (foreground.length === 0) {
+                    this.statusText = 'Wajah tidak terdeteksi! Pastikan pencahayaan cukup dan wajah menghadap lurus ke kamera.';
+                    return;
+                }
+                if (foreground.length > 1) {
+                    this.statusText = `Terdeteksi ${foreground.length} wajah di kamera! Pastikan HANYA karyawan yang didaftarkan yang berada di depan kamera.`;
+                    return;
+                }
+
+                const result = foreground[0];
+                const overlay = document.getElementById('enrollOverlay');
+                if (overlay) {
+                    overlay.width = snapCanvas.width;
+                    overlay.height = snapCanvas.height;
+                    const octx = overlay.getContext('2d');
+                    octx.clearRect(0, 0, overlay.width, overlay.height);
+                    const b = result.detection.box;
+                    octx.strokeStyle = '#10b981';
+                    octx.lineWidth = 3;
+                    octx.strokeRect(b.x, b.y, b.width, b.height);
+                }
 
                 this.capturedDescriptors.push(Array.from(result.descriptor));
                 this.capturedPreviews.push(snapCanvas.toDataURL('image/jpeg', 0.85));
-                this.statusText = `Sampel #${this.capturedDescriptors.length} berhasil diambil! Anda bisa langsung Simpan atau tambah hingga 3 sampel.`;
+                this.statusText = `Sampel #${this.capturedDescriptors.length} berhasil diambil! Anda bisa langsung Simpan atau tambah hingga 3 sampel (lurus, sedikit kiri, sedikit kanan).`;
             } catch (e) {
                 this.statusText = 'Gagal memproses wajah: ' + e.message;
             } finally {
@@ -663,17 +728,18 @@ function hrisEmployeesApp() {
             const file = evt.target.files[0];
             if (!file || !this.modelsLoaded) return;
             this.capturing = true;
-            this.statusText = 'Menganalisis wajah dari foto yang diunggah...';
+            this.statusText = 'Menganalisis wajah HD dari foto yang diunggah...';
             try {
                 const img = await faceapi.bufferToImage(file);
-                const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 });
-                const result = await faceapi
-                    .detectSingleFace(img, opts)
-                    .withFaceLandmarks(true)
-                    .withFaceDescriptor();
+                const rawDetections = await this.detectFacesOnSource(img);
+                const foreground = this.filterForegroundFaces(rawDetections);
 
-                if (!result) {
+                if (foreground.length === 0) {
                     this.statusText = 'Tidak ada wajah jelas terdeteksi pada foto tersebut. Gunakan foto close-up wajah menghadap depan.';
+                    return;
+                }
+                if (foreground.length > 1) {
+                    this.statusText = `Foto mengandung ${foreground.length} wajah! Unggah foto yang hanya menampilkan 1 wajah karyawan.`;
                     return;
                 }
 
@@ -684,7 +750,7 @@ function hrisEmployeesApp() {
                 c.height = Math.round(img.height * scale);
                 c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
 
-                this.capturedDescriptors.push(Array.from(result.descriptor));
+                this.capturedDescriptors.push(Array.from(foreground[0].descriptor));
                 this.capturedPreviews.push(c.toDataURL('image/jpeg', 0.85));
                 this.statusText = `Wajah dari foto berhasil diekstrak! Klik Simpan Biometrik Wajah.`;
             } catch (e) {
