@@ -118,6 +118,7 @@ class AttendanceController extends Controller
             'latitude' => 'required|numeric|between:-90,90',
             'longitude' => 'required|numeric|between:-180,180',
             'face_score' => 'required|numeric|min:0|max:100',
+            'face_descriptor' => 'nullable|array|size:128',
             'photo_base64' => 'required|string',
             'notes' => 'nullable|string|max:300',
         ]);
@@ -141,8 +142,24 @@ class AttendanceController extends Controller
             return response()->json(['success' => false, 'message' => "Wajah '{$employee->full_name}' belum didaftarkan. Registrasi foto wajah dulu di menu Data Karyawan."], 422);
         }
 
-        if ((float) $validated['face_score'] < 45.0) {
-            return response()->json(['success' => false, 'message' => 'Verifikasi wajah tidak cocok (skor terlalu rendah). Arahkan wajah dengan jelas ke kamera.'], 422);
+        // Validasi ketat biometrik wajah (Threshold Euclidean <= 0.40 / Skor >= 60%)
+        $verifiedScore = (float) $validated['face_score'];
+        if (!empty($validated['face_descriptor']) && is_array($validated['face_descriptor'])) {
+            $liveVec = array_map('floatval', $validated['face_descriptor']);
+            $minDistance = $this->computeMinFaceDistance($liveVec, $employee->face_descriptors_array);
+            if ($minDistance === null || $minDistance > 0.40) {
+                $pct = $minDistance !== null ? max(0, round((1 - $minDistance) * 100)) : 0;
+                return response()->json([
+                    'success' => false,
+                    'message' => "Verifikasi wajah DITOLAK! Wajah tidak cocok dengan {$employee->full_name} (kemiripan {$pct}%, minimal wajib 60%). Pastikan orang yang bersangkutan berdiri sendiri menghadap kamera.",
+                ], 422);
+            }
+            $verifiedScore = max(60.0, min(99.0, round((1 - $minDistance) * 100, 1)));
+        } elseif ($verifiedScore < 60.0) {
+            return response()->json([
+                'success' => false,
+                'message' => "Verifikasi wajah DITOLAK! Kemiripan wajah terlalu rendah (" . round($verifiedScore) . "%, minimal wajib 60%).",
+            ], 422);
         }
 
         if (!$branch->hasValidGeofence()) {
@@ -201,7 +218,7 @@ class AttendanceController extends Controller
                 'clock_in_lat' => $lat,
                 'clock_in_lng' => $lng,
                 'clock_in_distance_m' => $distanceM,
-                'clock_in_face_score' => round((float) $validated['face_score'], 2),
+                'clock_in_face_score' => round($verifiedScore, 2),
                 'clock_in_by' => $user->id,
                 'status' => 'clocked_in',
                 'notes' => $validated['notes'] ?? null,
@@ -211,7 +228,7 @@ class AttendanceController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "CLOCK IN berhasil untuk {$employee->full_name} pada {$serverNow->format('H:i:s')} WIB (Jarak {$distanceM}m, Wajah " . round((float) $validated['face_score']) . '%).',
+                'message' => "CLOCK IN berhasil untuk {$employee->full_name} pada {$serverNow->format('H:i:s')} WIB (Jarak {$distanceM}m, Wajah " . round($verifiedScore) . '%).',
                 'attendance' => $this->serializeAttendance($attendance),
             ]);
         }
@@ -241,7 +258,7 @@ class AttendanceController extends Controller
             'clock_out_lat' => $lat,
             'clock_out_lng' => $lng,
             'clock_out_distance_m' => $distanceM,
-            'clock_out_face_score' => round((float) $validated['face_score'], 2),
+            'clock_out_face_score' => round($verifiedScore, 2),
             'clock_out_by' => $user->id,
             'work_duration_minutes' => $durationMinutes,
             'status' => 'completed',
@@ -460,6 +477,34 @@ class AttendanceController extends Controller
         Storage::disk('public')->put($fileName, $binary);
 
         return $fileName;
+    }
+
+    /**
+     * Hitung jarak Euclidean terkecil antara vektor wajah live (128-d) dengan sampel terdaftar karyawan.
+     */
+    private function computeMinFaceDistance(array $liveVec, array $registeredVectors): ?float
+    {
+        if (count($liveVec) !== 128 || empty($registeredVectors)) {
+            return null;
+        }
+
+        $minDist = null;
+        foreach ($registeredVectors as $refVec) {
+            if (!is_array($refVec) || count($refVec) !== 128) {
+                continue;
+            }
+            $sum = 0.0;
+            for ($i = 0; $i < 128; $i++) {
+                $diff = $liveVec[$i] - (float) $refVec[$i];
+                $sum += $diff * $diff;
+            }
+            $dist = sqrt($sum);
+            if ($minDist === null || $dist < $minDist) {
+                $minDist = $dist;
+            }
+        }
+
+        return $minDist;
     }
 
     private function serializeAttendance(Attendance $att): array

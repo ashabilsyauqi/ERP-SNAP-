@@ -691,9 +691,10 @@ function hrisAttendanceKiosk() {
                 }
 
                 if (labeled.length > 0) {
-                    this.faceMatcher = new faceapi.FaceMatcher(labeled, 0.54);
+                    // Threshold ketat 0.40 (wajib kemiripan >= 60%) agar orang lain tidak pernah salah dikenali
+                    this.faceMatcher = new faceapi.FaceMatcher(labeled, 0.40);
                     this.aiReady = true;
-                    this.aiStatusText = `AI Siap (${labeled.length} Wajah)`;
+                    this.aiStatusText = `AI Siap (${labeled.length} Wajah · Strict)`;
                 } else {
                     this.aiReady = true;
                     this.aiStatusText = 'AI Siap (0 Wajah)';
@@ -742,9 +743,10 @@ function hrisAttendanceKiosk() {
         },
 
         /**
-         * On-Demand Face Recognition:
-         * Berjalan saat tombol ditekan, mencoba maksimal 5 frame cepat (~1.5 detik),
-         * lalu LANGSUNG BERHENTI (stop) begitu hasil keluar!
+         * On-Demand Face Recognition (Strict Anti-Spoof):
+         * - Wajib hanya 1 wajah di kamera (menolak jika > 1 orang di frame).
+         * - Threshold ketat Euclidean <= 0.40 (wajib >= 60% kemiripan).
+         * - Langsung STOP begitu hasil keluar.
          */
         async scanFaceNow() {
             if (!this.aiReady || !this.cameraReady || this.scanState === 'scanning') return;
@@ -768,47 +770,57 @@ function hrisAttendanceKiosk() {
             this.feedbackMsg = '';
             this.clearOverlay();
 
-            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
+            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
             let sawAnyFace = false;
             let lastBox = null;
+            let bestClosestPct = 0;
 
             try {
                 for (let attempt = 0; attempt < 5; attempt++) {
-                    const detection = await faceapi
-                        .detectSingleFace(video, opts)
+                    const detections = await faceapi
+                        .detectAllFaces(video, opts)
                         .withFaceLandmarks(true)
-                        .withFaceDescriptor();
+                        .withFaceDescriptors();
 
-                    if (detection) {
+                    // Anti-titip / anti-overlap: tolak jika ada lebih dari 1 wajah di kamera!
+                    if (detections.length > 1) {
+                        this.scanState = 'not_found';
+                        this.scanHint = `Terdeteksi ${detections.length} wajah di kamera! Pastikan HANYA 1 orang yang berdiri di depan kamera saat absensi.`;
+                        this.clearOverlay();
+                        return;
+                    }
+
+                    if (detections.length === 1) {
+                        const detection = detections[0];
                         sawAnyFace = true;
                         lastBox = detection.detection.box;
                         const best = this.faceMatcher.findBestMatch(detection.descriptor);
+                        const pct = Math.max(0, Math.min(99, Math.round((1 - best.distance) * 100)));
+                        if (pct > bestClosestPct) bestClosestPct = pct;
 
-                        if (best.label !== 'unknown') {
+                        if (best.label !== 'unknown' && best.distance <= 0.40) {
                             const emp = this.employees.find(e => String(e.id) === best.label);
                             if (emp) {
-                                const score = Math.max(50, Math.min(99, Math.round((1 - best.distance) * 100)));
                                 this.matchedEmployee = emp;
-                                this.matchedScore = score;
+                                this.matchedScore = Math.max(60, pct);
                                 this.scanState = 'matched';
-                                this.drawBox(video, lastBox, `${emp.full_name} (${score}%)`, '#10b981');
-                                // Langsung STOP di sini setelah hasil ketemu!
+                                this.drawBox(video, lastBox, `${emp.full_name} (${this.matchedScore}%)`, '#10b981');
+                                // Langsung STOP begitu hasil cocok!
                                 return;
                             }
                         }
                     }
 
-                    // Jeda singkat sebelum frame berikutnya
                     await new Promise(r => setTimeout(r, 250));
                 }
 
-                // Selesai 5 frame tanpa kecocokan -> STOP dan tampilkan hasil
+                // Selesai scan tanpa kecocokan ketat (>= 60%) -> STOP
                 this.scanState = 'not_found';
                 if (sawAnyFace && lastBox) {
-                    this.drawBox(video, lastBox, 'Wajah Tidak Dikenali', '#f59e0b');
-                    this.scanHint = 'Wajah terdeteksi tetapi tidak cocok dengan data karyawan terdaftar di cabang ini. Pastikan pencahayaan cukup atau update foto wajah di Data Karyawan.';
+                    this.drawBox(video, lastBox, `Tidak Dikenali (${bestClosestPct}%)`, '#ef4444');
+                    this.scanHint = `Wajah tidak cocok dengan karyawan terdaftar (kemiripan tertinggi ${bestClosestPct}%, minimal wajib 60%). Pastikan pencahayaan terang dan wajah menghadap lurus ke kamera.`;
                 } else {
-                    this.scanHint = 'Tidak ada wajah terdeteksi di kamera. Posisikan wajah lurus di tengah layar lalu klik SCAN WAJAH SEKARANG.';
+                    this.scanHint = 'Tidak ada wajah terdeteksi di kamera. Posisikan 1 wajah lurus di tengah layar lalu klik SCAN WAJAH SEKARANG.';
                 }
             } catch (e) {
                 this.scanState = 'not_found';
@@ -816,16 +828,15 @@ function hrisAttendanceKiosk() {
             }
         },
 
-        generateCamStampPhoto(action) {
-            const video = document.getElementById('kioskVideo');
-            const w = video.videoWidth || 960;
-            const h = video.videoHeight || 600;
+        generateCamStampPhoto(sourceCanvas, action, verifiedScore) {
+            const w = sourceCanvas.width || 960;
+            const h = sourceCanvas.height || 600;
             const canvas = document.createElement('canvas');
             canvas.width = w;
             canvas.height = h;
             const ctx = canvas.getContext('2d');
 
-            ctx.drawImage(video, 0, 0, w, h);
+            ctx.drawImage(sourceCanvas, 0, 0, w, h);
 
             const barH = Math.max(118, Math.round(h * 0.22));
             const grad = ctx.createLinearGradient(0, h - barH - 20, 0, h);
@@ -847,7 +858,7 @@ function hrisAttendanceKiosk() {
             ctx.fillRect(158, h - barH + 10, 165, 28);
             ctx.fillStyle = '#ffffff';
             ctx.font = 'bold 13px system-ui, sans-serif';
-            ctx.fillText(`FACE MATCH ${this.matchedScore}%`, 170, h - barH + 29);
+            ctx.fillText(`FACE MATCH ${verifiedScore}%`, 170, h - barH + 29);
 
             ctx.fillStyle = '#ffffff';
             ctx.font = 'bold 22px system-ui, sans-serif';
@@ -882,8 +893,48 @@ function hrisAttendanceKiosk() {
             this.feedbackMsg = '';
 
             try {
+                // 1. Tangkap frame live persis di detik tombol ditekan
+                const video = document.getElementById('kioskVideo');
+                const snapCanvas = document.createElement('canvas');
+                snapCanvas.width = video.videoWidth || 960;
+                snapCanvas.height = video.videoHeight || 600;
+                snapCanvas.getContext('2d').drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+
+                // 2. Re-verifikasi wajah di frame persis yang akan dicap (anti tukar orang / 2 wajah!)
+                const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+                const liveDetections = await faceapi
+                    .detectAllFaces(snapCanvas, opts)
+                    .withFaceLandmarks(true)
+                    .withFaceDescriptors();
+
+                if (liveDetections.length === 0) {
+                    this.feedbackOk = false;
+                    this.feedbackMsg = 'Wajah tidak terlihat saat tombol ditekan! Tetap hadap ke kamera saat klik Clock In / Out.';
+                    return;
+                }
+                if (liveDetections.length > 1) {
+                    this.feedbackOk = false;
+                    this.feedbackMsg = `Terdeteksi ${liveDetections.length} wajah di kamera saat absen! Pastikan HANYA ${this.matchedEmployee.full_name} yang berada di depan kamera.`;
+                    return;
+                }
+
+                const liveDescriptor = liveDetections[0].descriptor;
+                const liveBest = this.faceMatcher.findBestMatch(liveDescriptor);
+                const livePct = Math.max(0, Math.min(99, Math.round((1 - liveBest.distance) * 100)));
+
+                if (liveBest.label !== String(this.matchedEmployee.id) || liveBest.distance > 0.40) {
+                    const targetName = this.matchedEmployee.full_name;
+                    this.resetScan();
+                    this.feedbackOk = false;
+                    this.feedbackMsg = `DITOLAK! Wajah saat tombol ditekan tidak cocok dengan ${targetName} (kemiripan ${livePct}%, minimal wajib 60%). Tidak bisa diwakilkan / tukar wajah.`;
+                    return;
+                }
+
+                // 3. Sinkronkan jam server tepat detik ini & cetak Cam Stamp dari frame terverifikasi
                 await this.syncServerClock();
-                const stampedBase64 = this.generateCamStampPhoto(action);
+                const verifiedScore = Math.max(60, livePct);
+                this.matchedScore = verifiedScore;
+                const stampedBase64 = this.generateCamStampPhoto(snapCanvas, action, verifiedScore);
 
                 const res = await fetch('{{ route('hris.attendance.record') }}', {
                     method: 'POST',
@@ -897,7 +948,8 @@ function hrisAttendanceKiosk() {
                         action: action,
                         latitude: this.gpsLat,
                         longitude: this.gpsLng,
-                        face_score: this.matchedScore,
+                        face_score: verifiedScore,
+                        face_descriptor: Array.from(liveDescriptor),
                         photo_base64: stampedBase64,
                     })
                 });
