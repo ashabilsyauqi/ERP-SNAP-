@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['nama_cabang', 'alamat', 'telepon', 'maps_url', 'latitude', 'longitude', 'attendance_radius_m'])]
+#[Fillable(['nama_cabang', 'alamat', 'telepon', 'maps_url', 'latitude', 'longitude', 'attendance_radius_m', 'bank_name', 'bank_account_number', 'bank_account_holder', 'transfer_note'])]
 class Branch extends Model
 {
     use SoftDeletes;
@@ -27,5 +27,10 @@ class Branch extends Model
     public function hasValidGeofence(): bool
     {
         return !is_null($this->latitude) && !is_null($this->longitude);
+    }
+
+    public function hasBankAccount(): bool
+    {
+        return !empty($this->bank_account_number);
     }
 }

@@ -237,6 +237,30 @@
                     @endif
                     <div>Petugas Kasir: <strong class="text-slate-700">{{ $transaction->user->full_name ?? ($transaction->user->username ?? 'Kasir') }}</strong></div>
                 </div>
+
+                @if($transaction->branch && $transaction->branch->hasBankAccount())
+                    <div class="mt-3 p-3.5 bg-blue-50/90 border border-blue-200 rounded-xl text-blue-950 shadow-xs">
+                        <div class="text-[11px] font-extrabold uppercase tracking-wider text-blue-800 flex items-center gap-1.5 mb-1.5">
+                            <i class="fa-solid fa-building-columns text-blue-600"></i>
+                            <span>Metode Pembayaran via Transfer</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-bold text-xs text-slate-700">{{ $transaction->branch->bank_name ?: 'Bank' }} :</span>
+                            <span class="font-mono font-black text-sm text-blue-900 tracking-wide select-all" id="invoice-bank-rek">{{ $transaction->branch->bank_account_number }}</span>
+                            <button type="button"
+                                    onclick="copyInvoiceRekening('{{ $transaction->branch->bank_account_number }}', this)"
+                                    class="no-print text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border border-blue-300 text-blue-700 hover:bg-blue-600 hover:text-white transition cursor-pointer">
+                                <i class="fa-regular fa-copy mr-0.5"></i> Salin
+                            </button>
+                        </div>
+                        <div class="text-xs text-slate-700 mt-0.5">
+                            A/N : <strong class="text-slate-900">{{ $transaction->branch->bank_account_holder ?: 'Snaprint' }}</strong>
+                        </div>
+                        <div class="text-[11px] text-blue-800/90 mt-1.5 pt-1.5 border-t border-blue-200/80 font-medium">
+                            {{ $transaction->branch->transfer_note ?: 'Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka' }} 🙏
+                        </div>
+                    </div>
+                @endif
             </div>
 
             <!-- Total Box with Guaranteed Inline Non-Wrapping Currency -->
@@ -310,8 +334,18 @@
         </div>
     </div>
 
-    <!-- PDF Download Script -->
+    <!-- PDF Download & Copy Rekening Script -->
     <script>
+        function copyInvoiceRekening(rek, btn) {
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(rek).then(() => {
+                    const orig = btn.innerHTML;
+                    btn.innerHTML = '<i class="fa-solid fa-check mr-0.5"></i> Tersalin';
+                    setTimeout(() => { btn.innerHTML = orig; }, 1800);
+                });
+            }
+        }
+
         function downloadPDF() {
             window.location.href = @json(route('invoices.pdf', array_filter(['invoice_number' => $transaction->invoice_number, 'payment_id' => !empty($activePayment) ? $activePayment->id : null])));
         }

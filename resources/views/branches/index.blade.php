@@ -32,6 +32,7 @@
                         <th class="sortable">Branch Name (Nama Cabang)</th>
                         <th class="sortable">Address (Alamat)</th>
                         <th class="sortable">Phone (Telepon)</th>
+                        <th class="sortable">Rekening Transfer Invoice</th>
                         <th class="sortable text-center">Status</th>
                         <th class="text-center no-sort" style="width: 140px;">Actions</th>
                     </tr>
@@ -65,15 +66,25 @@
                                     <span class="text-slate-400 italic text-[11px]">-</span>
                                 @endif
                             </td>
+                            <td>
+                                @if($branch->hasBankAccount())
+                                    <div class="text-xs fw-bold text-blue-900 font-mono text-nowrap">
+                                        {{ $branch->bank_name ?: 'Bank' }}: {{ $branch->bank_account_number }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-500">A/N {{ $branch->bank_account_holder ?: '-' }}</div>
+                                @else
+                                    <span class="text-slate-400 italic text-[11px]">Belum diatur</span>
+                                @endif
+                            </td>
                             <td class="text-center">
                                 <span class="badge bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">Active</span>
                             </td>
                             <td class="text-center">
                                 <div class="btn-group btn-group-sm">
                                     <button type="button" 
-                                            onclick="openEditBranchModal('{{ $branch->id }}', '{{ addslashes($branch->nama_cabang) }}', '{{ addslashes($branch->alamat ?? '') }}', '{{ addslashes($branch->telepon ?? '') }}')" 
+                                            onclick='openEditBranchModal(@json($branch))' 
                                             class="btn btn-sm btn-outline-secondary py-0 px-2" 
-                                            title="Edit Cabang">
+                                            title="Edit Cabang & Rekening">
                                         <i class="fa-solid fa-pen-to-square text-xs"></i>
                                     </button>
                                     <form action="{{ route('branches.destroy', $branch->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Hapus cabang {{ addslashes($branch->nama_cabang) }}?');">
@@ -119,7 +130,28 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label font-semibold text-slate-700 text-xs uppercase">Full Address / Alamat Lengkap</label>
-                            <textarea name="alamat" rows="3" class="form-control form-control-sm" placeholder="e.g. Jl. Margonda Raya No. 45, Depok"></textarea>
+                            <textarea name="alamat" rows="2" class="form-control form-control-sm" placeholder="e.g. Jl. Margonda Raya No. 45, Depok"></textarea>
+                        </div>
+                        <div class="p-3 bg-blue-50/60 border border-blue-200 rounded-3">
+                            <div class="text-[11px] fw-bold text-blue-900 uppercase mb-2"><i class="fa-solid fa-building-columns me-1"></i> Rekening Transfer Invoice (Opsional)</div>
+                            <div class="row g-2 mb-2">
+                                <div class="col-4">
+                                    <label class="form-label text-[11px] text-slate-600 mb-0.5">Bank</label>
+                                    <input type="text" name="bank_name" class="form-control form-control-sm" placeholder="BCA">
+                                </div>
+                                <div class="col-8">
+                                    <label class="form-label text-[11px] text-slate-600 mb-0.5">Nomor Rekening</label>
+                                    <input type="text" name="bank_account_number" class="form-control form-control-sm font-mono" placeholder="3521648773">
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label text-[11px] text-slate-600 mb-0.5">Atas Nama (A/N)</label>
+                                <input type="text" name="bank_account_holder" class="form-control form-control-sm" placeholder="Nama Pemilik Rekening">
+                            </div>
+                            <div>
+                                <label class="form-label text-[11px] text-slate-600 mb-0.5">Catatan Transfer di Invoice</label>
+                                <input type="text" name="transfer_note" class="form-control form-control-sm" placeholder="Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka">
+                            </div>
                         </div>
                     </div>
                     <div class="bg-slate-50 border-top px-4 py-2.5 d-flex justify-content-end gap-2">
@@ -155,7 +187,28 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label font-semibold text-slate-700 text-xs uppercase">Full Address / Alamat Lengkap</label>
-                            <textarea name="alamat" id="edit_alamat" rows="3" class="form-control form-control-sm"></textarea>
+                            <textarea name="alamat" id="edit_alamat" rows="2" class="form-control form-control-sm"></textarea>
+                        </div>
+                        <div class="p-3 bg-blue-50/60 border border-blue-200 rounded-3">
+                            <div class="text-[11px] fw-bold text-blue-900 uppercase mb-2"><i class="fa-solid fa-building-columns me-1"></i> Rekening Transfer Invoice</div>
+                            <div class="row g-2 mb-2">
+                                <div class="col-4">
+                                    <label class="form-label text-[11px] text-slate-600 mb-0.5">Bank</label>
+                                    <input type="text" name="bank_name" id="edit_bank_name" class="form-control form-control-sm" placeholder="BCA">
+                                </div>
+                                <div class="col-8">
+                                    <label class="form-label text-[11px] text-slate-600 mb-0.5">Nomor Rekening</label>
+                                    <input type="text" name="bank_account_number" id="edit_bank_account_number" class="form-control form-control-sm font-mono" placeholder="3521648773">
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label text-[11px] text-slate-600 mb-0.5">Atas Nama (A/N)</label>
+                                <input type="text" name="bank_account_holder" id="edit_bank_account_holder" class="form-control form-control-sm" placeholder="Nama Pemilik Rekening">
+                            </div>
+                            <div>
+                                <label class="form-label text-[11px] text-slate-600 mb-0.5">Catatan Transfer di Invoice</label>
+                                <input type="text" name="transfer_note" id="edit_transfer_note" class="form-control form-control-sm" placeholder="Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka">
+                            </div>
                         </div>
                     </div>
                     <div class="bg-slate-50 border-top px-4 py-2.5 d-flex justify-content-end gap-2">
@@ -169,14 +222,18 @@
 </div>
 
 <script>
-function openEditBranchModal(id, namaCabang, alamat, telepon) {
+function openEditBranchModal(branch) {
     const form = document.getElementById('formEditBranch');
-    form.action = '/branches/' + id;
-    
-    document.getElementById('edit_nama_cabang').value = namaCabang;
-    document.getElementById('edit_alamat').value = alamat;
-    document.getElementById('edit_telepon').value = telepon;
-    
+    form.action = '/branches/' + branch.id;
+
+    document.getElementById('edit_nama_cabang').value = branch.nama_cabang || '';
+    document.getElementById('edit_alamat').value = branch.alamat || '';
+    document.getElementById('edit_telepon').value = branch.telepon || '';
+    document.getElementById('edit_bank_name').value = branch.bank_name || '';
+    document.getElementById('edit_bank_account_number').value = branch.bank_account_number || '';
+    document.getElementById('edit_bank_account_holder').value = branch.bank_account_holder || '';
+    document.getElementById('edit_transfer_note').value = branch.transfer_note || '';
+
     const modalEl = document.getElementById('modalEditBranch');
     const modal = new bootstrap.Modal(modalEl);
     modal.show();

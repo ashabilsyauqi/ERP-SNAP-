@@ -19,6 +19,10 @@ class BranchController extends Controller
             'nama_cabang' => 'required|string|max:255|unique:branches,nama_cabang',
             'alamat' => 'nullable|string',
             'telepon' => 'nullable|string|max:50',
+            'bank_name' => 'nullable|string|max:60',
+            'bank_account_number' => 'nullable|string|max:60',
+            'bank_account_holder' => 'nullable|string|max:120',
+            'transfer_note' => 'nullable|string|max:255',
         ]);
 
         $validated['alamat'] = $validated['alamat'] ?? '-';
@@ -62,6 +66,10 @@ class BranchController extends Controller
             'nama_cabang' => 'required|string|max:255|unique:branches,nama_cabang,' . $branch->id,
             'alamat' => 'nullable|string',
             'telepon' => 'nullable|string|max:50',
+            'bank_name' => 'nullable|string|max:60',
+            'bank_account_number' => 'nullable|string|max:60',
+            'bank_account_holder' => 'nullable|string|max:120',
+            'transfer_note' => 'nullable|string|max:255',
         ]);
 
         $branch->update($validated);

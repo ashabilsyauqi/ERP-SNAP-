@@ -106,13 +106,41 @@
         .mono { font-family: DejaVu Sans Mono, monospace; }
         .bold { font-weight: bold; }
         .totals-wrap {
-            width: 55%;
-            margin-left: auto;
+            width: 100%;
             margin-top: 6px;
         }
         .totals-wrap td {
             padding: 5px 8px;
             font-size: 11px;
+        }
+        .bank-box {
+            background: #eff6ff;
+            border: 1.5px solid #93c5fd;
+            border-radius: 6px;
+            padding: 9px 11px;
+            color: #1e3a8a;
+            font-size: 10px;
+        }
+        .bank-title {
+            font-size: 9.5px;
+            font-weight: bold;
+            text-transform: uppercase;
+            color: #1d4ed8;
+            margin-bottom: 4px;
+        }
+        .bank-rek {
+            font-family: DejaVu Sans Mono, monospace;
+            font-size: 13px;
+            font-weight: bold;
+            color: #0f172a;
+            margin: 2px 0;
+        }
+        .bank-note {
+            margin-top: 5px;
+            padding-top: 5px;
+            border-top: 1px solid #bfdbfe;
+            font-size: 9.5px;
+            color: #1e40af;
         }
         .total-row td {
             border-top: 1.5px solid #1e3a8a;
@@ -311,8 +339,23 @@
         </tbody>
     </table>
 
-    <!-- Totals Summary -->
-    <table class="totals-wrap">
+    <!-- Bottom Row: Bank Transfer Info (Left) + Totals Summary (Right) -->
+    <table style="margin-top: 8px;">
+        <tr>
+            <td style="width: 46%; vertical-align: top; padding-right: 12px;">
+                @if($transaction->branch && $transaction->branch->hasBankAccount())
+                    <div class="bank-box">
+                        <div class="bank-title">Metode Pembayaran via Transfer</div>
+                        <div class="bank-rek">{{ $transaction->branch->bank_name ?: 'Bank' }} : {{ $transaction->branch->bank_account_number }}</div>
+                        <div>A/N : <strong>{{ $transaction->branch->bank_account_holder ?: 'Snaprint' }}</strong></div>
+                        <div class="bank-note">
+                            {{ $transaction->branch->transfer_note ?: 'Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka' }}
+                        </div>
+                    </div>
+                @endif
+            </td>
+            <td style="width: 54%; vertical-align: top;">
+                <table class="totals-wrap">
         @if(!empty($activePayment))
             <tr>
                 <td>Total Faktur Induk:</td>
@@ -370,6 +413,9 @@
                 </tr>
             @endif
         @endif
+                </table>
+            </td>
+        </tr>
     </table>
 
     <!-- Payment History (DP / Split Payments) -->

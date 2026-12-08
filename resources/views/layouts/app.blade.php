@@ -1306,6 +1306,25 @@
                     </div>
                 </template>
 
+                <!-- Info Rekening Transfer Cabang -->
+                <template x-if="inv.branch_bank_account">
+                    <div class="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-2xl text-xs text-blue-950">
+                        <div class="fw-bold text-[11px] uppercase text-blue-800 mb-1 d-flex align-items-center gap-1.5">
+                            <i class="fa-solid fa-building-columns text-blue-600"></i>
+                            <span>Metode Pembayaran via Transfer</span>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="fw-bold text-slate-700" x-text="(inv.branch_bank_name || 'Bank') + ' :'"></span>
+                            <span class="font-mono fw-black text-blue-900 fs-6" x-text="inv.branch_bank_account"></span>
+                        </div>
+                        <div class="text-slate-700 mt-0.5">
+                            A/N : <strong class="text-slate-900" x-text="inv.branch_bank_holder || 'Snaprint'"></strong>
+                        </div>
+                        <div class="text-[11px] text-blue-800 mt-1 pt-1 border-top border-blue-200/80"
+                             x-text="(inv.branch_transfer_note || 'Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka') + ' 🙏'"></div>
+                    </div>
+                </template>
+
                 <!-- Footer notes -->
                 <div class="p-2.5 bg-slate-50 rounded border text-center text-[11px] text-slate-500">
                     Terima kasih telah mencetak di <strong>Snaprint</strong>. Simpan invoice ini sebagai bukti transaksi resmi.
@@ -1569,6 +1588,14 @@
             if (data.production_notes) {
                 lines.push('━━━━━━━━━━━━━━━━━━━━');
                 lines.push(`*Catatan SPK / Finishing:* _${data.production_notes}_`);
+            }
+
+            if (data.branch_bank_account) {
+                lines.push('━━━━━━━━━━━━━━━━━━━━');
+                lines.push('💳 *Metode pembayaran via transfer :*');
+                lines.push(`${data.branch_bank_name || 'Bank'} : *${data.branch_bank_account}*`);
+                lines.push(`A/N : *${data.branch_bank_holder || 'Snaprint'}*`);
+                lines.push(`${data.branch_transfer_note || 'Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka'}🙏`);
             }
 
             // Public Downloadable & Printable Digital Invoice URL
@@ -2070,6 +2097,15 @@
                                 `).join('')}
                             </tbody>
                         </table>
+                    </div>
+                    ` : ''}
+
+                    ${inv.branch_bank_account ? `
+                    <div style="margin-top: 16px; background: #eff6ff; border: 1.5px solid #93c5fd; border-radius: 6px; padding: 10px 14px; font-size: 11px; color: #1e3a8a;">
+                        <div style="font-weight: bold; text-transform: uppercase; font-size: 10px; color: #1d4ed8; margin-bottom: 4px;">Metode Pembayaran via Transfer</div>
+                        <div style="font-size: 13px; font-family: monospace; font-weight: bold; color: #0f172a;">${inv.branch_bank_name || 'Bank'} : ${inv.branch_bank_account}</div>
+                        <div style="margin-top: 2px;">A/N : <strong>${inv.branch_bank_holder || 'Snaprint'}</strong></div>
+                        <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid #bfdbfe; color: #1e40af;">${inv.branch_transfer_note || 'Mohon kirimkan bukti transfernya agar bisa kami proses cetak ya ka'}</div>
                     </div>
                     ` : ''}
 
