@@ -16,8 +16,9 @@ Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-// Public Invoice View & PDF Download (WhatsApp Link Accessible by Customers)
+// Public Invoice View & Server-Side A4 PDF Download (WhatsApp Link & Riwayat Invoice)
 Route::get('/invoices/{invoice_number}', [\App\Http\Controllers\SalesController::class, 'publicInvoice'])->name('invoices.public');
+Route::get('/invoices/{invoice_number}/pdf', [\App\Http\Controllers\SalesController::class, 'downloadInvoicePdf'])->name('invoices.pdf');
 
 Route::middleware(['auth'])->group(function () {
     Route::middleware(['role:owner,manager'])->group(function () {
@@ -189,5 +190,43 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/banner/opname', [\App\Http\Controllers\BannerProductionController::class, 'storeOpname'])->name('banner.opname');
         Route::post('/banner/handover/{id}', [\App\Http\Controllers\BannerProductionController::class, 'handoverToCustomer'])->name('banner.handover');
         Route::get('/banner/rolls/{materialId}', [\App\Http\Controllers\BannerProductionController::class, 'getRollsByMaterial'])->name('banner.rolls');
+    });
+
+    // ==========================================
+    // HRIS MODULE (Kepala Toko / Manager & Owner Only)
+    // Absensi Face Recognition + Live Cam Stamp + Data Karyawan + Lokasi Geofence
+    // ==========================================
+    Route::middleware(['role:owner,manager,manajer_cabang'])->prefix('hris')->name('hris.')->group(function () {
+        // Root entry -> langsung ke Absensi Kiosk
+        Route::get('/', fn () => redirect()->route('hris.attendance.kiosk'))->name('index');
+
+        // Absensi Kiosk & Rekap Kehadiran
+        Route::get('/absensi', [\App\Http\Controllers\Hris\AttendanceController::class, 'kiosk'])->name('attendance.kiosk');
+        Route::get('/absensi/server-time', [\App\Http\Controllers\Hris\AttendanceController::class, 'serverTime'])->name('attendance.server-time');
+        Route::post('/absensi/record', [\App\Http\Controllers\Hris\AttendanceController::class, 'record'])->name('attendance.record');
+        Route::get('/absensi/rekap', [\App\Http\Controllers\Hris\AttendanceController::class, 'history'])->name('attendance.history');
+
+        // Master Data Karyawan & Registrasi Wajah
+        Route::get('/karyawan', [\App\Http\Controllers\Hris\EmployeeController::class, 'index'])->name('employees.index');
+        Route::post('/karyawan', [\App\Http\Controllers\Hris\EmployeeController::class, 'store'])->name('employees.store');
+        Route::put('/karyawan/{employee}', [\App\Http\Controllers\Hris\EmployeeController::class, 'update'])->name('employees.update');
+        Route::post('/karyawan/{employee}/register-face', [\App\Http\Controllers\Hris\EmployeeController::class, 'registerFace'])->name('employees.register-face');
+        Route::delete('/karyawan/{employee}', [\App\Http\Controllers\Hris\EmployeeController::class, 'destroy'])->name('employees.destroy');
+
+        // Pengaturan Titik Lokasi Cabang (Google Maps & Radius 100m)
+        Route::get('/pengaturan/lokasi', [\App\Http\Controllers\Hris\AttendanceController::class, 'locations'])->name('locations.index');
+        Route::post('/pengaturan/lokasi/parse-maps', [\App\Http\Controllers\Hris\AttendanceController::class, 'parseMapsLink'])->name('locations.parse-maps');
+        Route::put('/pengaturan/lokasi/{branch}', [\App\Http\Controllers\Hris\AttendanceController::class, 'updateLocation'])->name('locations.update');
+
+        // Redirect URL lama agar bookmark/tab sebelumnya tetap berfungsi
+        Route::get('/attendance', fn () => redirect()->route('hris.attendance.kiosk'));
+        Route::get('/attendance/history', fn () => redirect()->route('hris.attendance.history'));
+        Route::get('/employees', fn () => redirect()->route('hris.employees.index'));
+        Route::get('/locations', fn () => redirect()->route('hris.locations.index'));
+
+        // Serving media foto wajah & cam stamp secara aman
+        Route::get('/media/{path}', [\App\Http\Controllers\Hris\AttendanceController::class, 'media'])
+            ->where('path', '.*')
+            ->name('media');
     });
 });

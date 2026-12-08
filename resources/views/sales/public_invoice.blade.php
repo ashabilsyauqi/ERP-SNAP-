@@ -31,9 +31,9 @@
             <i class="fa-solid fa-arrow-left"></i> Kembali / Tutup
         </a>
         <div class="flex items-center gap-2">
-            <button type="button" onclick="downloadPDF()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2 px-4 rounded-xl shadow-sm flex items-center gap-1.5 transition cursor-pointer">
+            <a href="{{ route('invoices.pdf', array_filter(['invoice_number' => $transaction->invoice_number, 'payment_id' => !empty($activePayment) ? $activePayment->id : null])) }}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2 px-4 rounded-xl shadow-sm flex items-center gap-1.5 transition cursor-pointer text-decoration-none">
                 <i class="fa-solid fa-file-pdf"></i> Unduh Berkas PDF (A4)
-            </button>
+            </a>
             <button type="button" onclick="window.print()" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold py-2 px-4 rounded-xl shadow-sm flex items-center gap-1.5 transition cursor-pointer">
                 <i class="fa-solid fa-print"></i> Cetak Dokumen
             </button>
@@ -313,20 +313,12 @@
     <!-- PDF Download Script -->
     <script>
         function downloadPDF() {
-            const element = document.getElementById('invoice-printable');
-            const opt = {
-                margin:       [10, 10, 10, 10],
-                filename:     'Faktur_{{ $transaction->invoice_number }}{{ !empty($activePayment) ? "_".\Illuminate\Support\Str::slug($activePayment->payer_name) : "" }}.pdf',
-                image:        { type: 'jpeg', quality: 0.98 },
-                html2canvas:  { scale: 2, useCORS: true },
-                jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
-            };
-            html2pdf().set(opt).from(element).save();
+            window.location.href = @json(route('invoices.pdf', array_filter(['invoice_number' => $transaction->invoice_number, 'payment_id' => !empty($activePayment) ? $activePayment->id : null])));
         }
 
         if (new URLSearchParams(window.location.search).get('download') === '1') {
             window.addEventListener('DOMContentLoaded', () => {
-                setTimeout(downloadPDF, 600);
+                setTimeout(downloadPDF, 300);
             });
         }
     </script>

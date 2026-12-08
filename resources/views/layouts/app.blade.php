@@ -644,6 +644,40 @@
                     ]
                 ]
             ];
+        } elseif (Str::startsWith($currentRoute, 'hris')) {
+            $activeApp = 'HRIS & Absensi';
+            $appIcon = 'fa-id-badge';
+            $menuGroups = [
+                [
+                    'title' => 'Absensi Kiosk',
+                    'type' => 'link',
+                    'route' => 'hris.attendance.kiosk',
+                    'role' => 'owner,manager,manajer_cabang'
+                ],
+                [
+                    'title' => 'Karyawan',
+                    'type' => 'link',
+                    'route' => 'hris.employees.index',
+                    'role' => 'owner,manager,manajer_cabang'
+                ],
+                [
+                    'title' => 'Kehadiran',
+                    'type' => 'dropdown',
+                    'role' => 'owner,manager,manajer_cabang',
+                    'items' => [
+                        ['title' => 'Terminal Absensi Kiosk (Face Scan)', 'route' => 'hris.attendance.kiosk', 'role' => 'owner,manager,manajer_cabang'],
+                        ['title' => 'Rekap & Riwayat Absensi', 'route' => 'hris.attendance.history', 'role' => 'owner,manager,manajer_cabang'],
+                    ]
+                ],
+                [
+                    'title' => 'Pengaturan',
+                    'type' => 'dropdown',
+                    'role' => 'owner,manager,manajer_cabang',
+                    'items' => [
+                        ['title' => 'Titik Lokasi Cabang (Google Maps & Radius)', 'route' => 'hris.locations.index', 'role' => 'owner,manager,manajer_cabang'],
+                    ]
+                ],
+            ];
         } else {
             $activeApp = 'Settings';
             $appIcon = 'fa-gear';
@@ -851,7 +885,7 @@
         <!-- Snaprint Two-Tier Control Panel -->
         <header class="o_control_panel flex-shrink-0">
             @php
-                $isDashboardOrReport = request()->routeIs('owner.dashboard', 'dashboard', 'reports.*', 'profile.*', 'pos', 'pos.*');
+                $isDashboardOrReport = request()->routeIs('owner.dashboard', 'dashboard', 'reports.*', 'profile.*', 'pos', 'pos.*', 'hris.attendance.kiosk', 'hris.locations.index');
             @endphp
             <!-- Top Row: Breadcrumbs & Search View -->
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -980,6 +1014,7 @@
                         { name: 'Inventory & Stock', route: '{{ route('stock.index') }}', icon: 'fa-solid fa-boxes-stacked', bg: 'bg-gradient-to-tr from-amber-500 to-orange-600' },
                       @if(auth()->user()->isOwner() || auth()->user()->isManager())
                       { name: 'Lihat Seluruh Cabang', route: '{{ route('stock.central') }}', icon: 'fa-solid fa-network-wired', bg: 'bg-gradient-to-tr from-violet-600 to-indigo-800' },
+                      { name: 'HRIS & Absensi', route: '{{ route('hris.attendance.kiosk') }}', icon: 'fa-solid fa-id-badge', bg: 'bg-gradient-to-tr from-teal-500 to-emerald-700' },
                       @endif
                       { name: 'Master Material', route: '{{ route('materials.index') }}', icon: 'fa-solid fa-cubes', bg: 'bg-gradient-to-tr from-cyan-600 to-blue-700' },
                        { name: 'Pengadaan & Pembelian', route: '{{ route('purchasing.plans.index') }}', icon: 'fa-solid fa-cart-shopping', bg: 'bg-gradient-to-tr from-blue-600 to-sky-700', badge: {{ $pendingPurchasingCount }} },
@@ -1012,6 +1047,7 @@
                         { name: 'Inventory & Stock', route: '{{ route('stock.index') }}', icon: 'fa-solid fa-boxes-stacked', bg: 'bg-gradient-to-tr from-amber-500 to-orange-600' },
                       @if(auth()->user()->isOwner() || auth()->user()->isManager())
                       { name: 'Lihat Seluruh Cabang', route: '{{ route('stock.central') }}', icon: 'fa-solid fa-network-wired', bg: 'bg-gradient-to-tr from-violet-600 to-indigo-800' },
+                      { name: 'HRIS & Absensi', route: '{{ route('hris.attendance.kiosk') }}', icon: 'fa-solid fa-id-badge', bg: 'bg-gradient-to-tr from-teal-500 to-emerald-700' },
                       @endif
                       { name: 'Master Material', route: '{{ route('materials.index') }}', icon: 'fa-solid fa-cubes', bg: 'bg-gradient-to-tr from-cyan-600 to-blue-700' },
                        { name: 'Pengadaan & Pembelian', route: '{{ route('purchasing.plans.index') }}', icon: 'fa-solid fa-cart-shopping', bg: 'bg-gradient-to-tr from-blue-600 to-sky-700', badge: {{ $pendingPurchasingCount }} },
@@ -1709,10 +1745,21 @@
             return container;
         };
 
-        // Global Client-side Invoice PDF Downloader (html2pdf)
+        // Global Invoice PDF Downloader (Server-side DomPDF - reliable across all browsers & devices)
         window.downloadSnaprintInvoicePDF = async function(inv) {
+            if (inv && inv.invoice_number) {
+                const pdfUrl = "{{ url('/invoices') }}/" + encodeURIComponent(inv.invoice_number) + "/pdf";
+                const link = document.createElement('a');
+                link.href = pdfUrl;
+                link.download = `Faktur_${inv.invoice_number}.pdf`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                return;
+            }
+
             if (typeof html2pdf === 'undefined') {
-                console.warn('html2pdf library is loading or unavailable.');
+                alert('Nomor invoice tidak ditemukan untuk unduh PDF.');
                 return;
             }
 
@@ -1721,19 +1768,6 @@
 
             const container = window.createInvoicePDFElement(inv);
             document.body.appendChild(container);
-
-            // Wait for images and layout rendering
-            const images = container.querySelectorAll('img');
-            if (images.length > 0) {
-                await Promise.all(Array.from(images).map(img => {
-                    if (img.complete) return Promise.resolve();
-                    return new Promise(res => {
-                        img.onload = res;
-                        img.onerror = res;
-                        setTimeout(res, 400);
-                    });
-                }));
-            }
             await new Promise(r => setTimeout(r, 200));
 
             const opt = {
@@ -1743,7 +1777,6 @@
                 html2canvas: {
                     scale: 2,
                     useCORS: true,
-                    allowTaint: true,
                     logging: false,
                     scrollX: 0,
                     scrollY: 0,

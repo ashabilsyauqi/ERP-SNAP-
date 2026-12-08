@@ -1,0 +1,933 @@
+@extends('layouts.app')
+
+@section('title', 'Absensi Kiosk Face Recognition & Live Cam Stamp')
+@section('page-title', 'Absensi Kiosk (Face Recognition)')
+
+@section('action-buttons')
+<div class="d-flex flex-wrap align-items-center gap-2">
+    @if($isOwnerOrSuper)
+    <form method="GET" action="{{ route('hris.attendance.kiosk') }}" class="d-inline-flex align-items-center m-0">
+        <select name="branch_id" onchange="this.form.submit()" class="form-select form-select-sm bg-white shadow-sm text-xs fw-bold text-slate-700 text-nowrap" style="width: auto; border-radius: 6px;">
+            @foreach($branches as $b)
+                <option value="{{ $b->id }}" {{ ($activeBranch && $activeBranch->id === $b->id) ? 'selected' : '' }}>
+                    {{ $b->nama_cabang }}
+                </option>
+            @endforeach
+        </select>
+    </form>
+    @else
+    <span class="badge bg-teal-50 text-teal-800 border border-teal-200 px-2.5 py-1.5 text-xs fw-bold text-nowrap">
+        <i class="fa-solid fa-store me-1"></i>{{ $activeBranch->nama_cabang ?? '-' }}
+    </span>
+    @endif
+</div>
+@endsection
+
+@section('content')
+<div x-data="hrisAttendanceKiosk()" x-init="init()" class="space-y-3">
+
+    <!-- Top Stat Bar & Live Server Clock -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="d-flex align-items-center gap-2 overflow-x-auto pb-1">
+            <div class="o_stat_button bg-white shadow-sm">
+                <i class="fa-solid fa-users text-indigo-600 fs-5"></i>
+                <div>
+                    <div class="o_stat_value text-slate-900 text-nowrap" x-text="`${employees.length} Orang`"></div>
+                    <div class="o_stat_text text-nowrap">Karyawan Cabang</div>
+                </div>
+            </div>
+            <div class="o_stat_button bg-white shadow-sm">
+                <i class="fa-solid fa-face-smile text-teal-600 fs-5"></i>
+                <div>
+                    <div class="o_stat_value text-teal-700 text-nowrap" x-text="`${faceReadyCount} Siap`"></div>
+                    <div class="o_stat_text text-nowrap">Wajah Terdaftar</div>
+                </div>
+            </div>
+            <div class="o_stat_button bg-white shadow-sm">
+                <i class="fa-solid fa-stopwatch text-emerald-600 fs-5"></i>
+                <div>
+                    <div class="o_stat_value text-emerald-700 text-nowrap" x-text="`${workingList.length} Bekerja`"></div>
+                    <div class="o_stat_text text-nowrap">Sedang Clock In</div>
+                </div>
+            </div>
+            <div class="o_stat_button bg-white shadow-sm">
+                <i class="fa-solid fa-circle-check text-blue-600 fs-5"></i>
+                <div>
+                    <div class="o_stat_value text-blue-700 text-nowrap" x-text="`${completedList.length} Selesai`"></div>
+                    <div class="o_stat_text text-nowrap">Sudah Clock Out</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Server Clock WIB -->
+        <div class="bg-slate-900 text-white rounded-xl px-4 py-2 shadow-sm d-flex align-items-center gap-3">
+            <div>
+                <div class="text-[10px] text-teal-300 text-uppercase fw-bold tracking-wider">Waktu Live Server (WIB)</div>
+                <div class="font-mono fw-black text-lg leading-tight text-nowrap" x-text="liveTimeStr"></div>
+                <div class="text-[11px] text-slate-300 text-nowrap" x-text="liveDateStr"></div>
+            </div>
+            <div class="w-2.5 h-2.5 rounded-circle bg-emerald-400 animate-pulse" title="Live Sync Server"></div>
+        </div>
+    </div>
+
+    <!-- Geofence GPS Status Strip -->
+    <div class="rounded-xl p-3 border shadow-sm d-flex flex-wrap align-items-center justify-content-between gap-2"
+         :class="!branch.has_geofence ? 'bg-amber-50 border-amber-300 text-amber-900' : (gpsValid ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900')">
+        <div class="d-flex align-items-center gap-2.5">
+            <div class="w-9 h-9 rounded-lg d-flex align-items-center justify-content-center flex-shrink-0"
+                 :class="!branch.has_geofence ? 'bg-amber-200 text-amber-900' : (gpsValid ? 'bg-emerald-200 text-emerald-900' : 'bg-rose-200 text-rose-900')">
+                <i class="fa-solid" :class="!branch.has_geofence ? 'fa-map-location-dot' : (gpsValid ? 'fa-location-crosshairs' : 'fa-location-pin-lock')"></i>
+            </div>
+            <div class="text-xs">
+                <div class="fw-bold d-flex flex-wrap align-items-center gap-2">
+                    <span x-text="branch.name"></span>
+                    <template x-if="!branch.has_geofence">
+                        <span class="badge bg-amber-600 text-white text-[10px]">Titik Google Maps Belum Diatur</span>
+                    </template>
+                    <template x-if="branch.has_geofence && gpsValid">
+                        <span class="badge bg-emerald-600 text-white text-[10px]" x-text="`✓ VALID DALAM RADIUS (${distanceM}m / Maks ${branch.radius_m}m)`"></span>
+                    </template>
+                    <template x-if="branch.has_geofence && !gpsValid && gpsReady">
+                        <span class="badge bg-rose-600 text-white text-[10px]" x-text="`✗ DI LUAR RADIUS (${distanceM}m / Maks ${branch.radius_m}m)`"></span>
+                    </template>
+                    <template x-if="branch.has_geofence && !gpsReady">
+                        <span class="badge bg-slate-600 text-white text-[10px]" x-text="gpsStatusText"></span>
+                    </template>
+                </div>
+                <div class="text-[11px] opacity-85 font-mono mt-0.5">
+                    <template x-if="branch.has_geofence">
+                        <span>
+                            Titik Toko: <strong x-text="`${branch.lat}, ${branch.lng}`"></strong>
+                            &bull; GPS PC Saat Ini:
+                            <strong x-text="gpsReady ? `${gpsLat.toFixed(6)}, ${gpsLng.toFixed(6)} (±${Math.round(gpsAccuracy)}m)` : 'Menunggu izin lokasi...'"></strong>
+                        </span>
+                    </template>
+                    <template x-if="!branch.has_geofence">
+                        <span>Admin/Kepala Toko harus mengatur link Google Maps cabang terlebih dahulu agar absensi radius 100m aktif.</span>
+                    </template>
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-2">
+            @if(!$activeBranch || !$activeBranch->hasValidGeofence())
+                <a href="{{ route('hris.locations.index') }}" class="btn btn-warning btn-sm fw-bold text-xs text-nowrap">
+                    <i class="fa-solid fa-map-pin me-1"></i> Atur Link Google Maps
+                </a>
+            @endif
+            <button type="button" @click="refreshGps()" class="btn btn-sm btn-light border shadow-2xs text-xs fw-semibold text-nowrap">
+                <i class="fa-solid fa-arrows-rotate me-1"></i> Refresh GPS
+            </button>
+        </div>
+    </div>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+        <!-- LEFT: Live Webcam Face Recognition (On-Demand Scan & Auto-Stop) & Cam Stamp Station (7 cols) -->
+        <div class="lg:col-span-7 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+            <div class="px-4 py-2.5 bg-slate-900 text-white d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <i class="fa-solid fa-face-viewfinder text-teal-400"></i>
+                    <span class="fw-bold text-xs">Kamera Absensi Live (On-Demand Face Scan + Cam Stamp)</span>
+                </div>
+                <div class="d-flex align-items-center gap-1.5">
+                    <span class="badge text-[10px] font-mono"
+                          :class="scanState === 'scanning' ? 'bg-sky-500 text-white' : (scanState === 'matched' ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-200')"
+                          x-text="scanState === 'scanning' ? 'SCANNING...' : (scanState === 'matched' ? 'TERKUNCI · AI PAUSED' : 'STANDBY · HEMAT CPU')"></span>
+                    <span class="badge text-[10px] font-mono"
+                          :class="aiReady ? 'bg-teal-600 text-white' : 'bg-amber-500 text-dark'"
+                          x-text="aiStatusText"></span>
+                </div>
+            </div>
+
+            <div class="p-3 space-y-3">
+                <!-- Live Video + Overlay + HUD Cam Stamp Preview -->
+                <div class="position-relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800" style="aspect-ratio: 16/10;">
+                    <video id="kioskVideo" autoplay muted playsinline class="w-full h-full object-cover" style="transform: scaleX(-1);"></video>
+                    <canvas id="kioskOverlay" class="position-absolute top-0 start-0 w-full h-full" style="pointer-events: none;"></canvas>
+
+                    <!-- Camera Off Fallback (wrapped in template x-if so Bootstrap flex never overrides hidden state) -->
+                    <template x-if="!cameraReady">
+                        <div class="position-absolute inset-0 flex flex-col items-center justify-center text-slate-300 p-4 text-center" style="background: rgba(2, 6, 23, 0.85);">
+                            <i class="fa-solid fa-camera fs-1 mb-2 text-slate-400"></i>
+                            <div class="text-sm fw-bold mb-1" x-text="cameraError || 'Mengaktifkan webcam...'"></div>
+                            <button type="button" @click="startCamera()" class="btn btn-sm btn-primary mt-2">
+                                <i class="fa-solid fa-video me-1"></i> Aktifkan Kamera
+                            </button>
+                        </div>
+                    </template>
+
+                    <!-- Scanning Pulse Overlay -->
+                    <template x-if="scanState === 'scanning'">
+                        <div class="position-absolute top-3 start-3 d-flex align-items-center gap-2 px-3 py-1.5 rounded-pill text-xs fw-bold text-white shadow"
+                             style="background: rgba(2, 132, 199, 0.92);">
+                            <i class="fa-solid fa-spinner fa-spin"></i>
+                            <span>Memindai wajah karyawan...</span>
+                        </div>
+                    </template>
+
+                    <!-- Live Top-Right Status Badge -->
+                    <template x-if="cameraReady">
+                        <div class="position-absolute top-3 end-3 d-flex align-items-center gap-1.5 px-2.5 py-1 rounded-pill text-[11px] fw-bold text-white"
+                             style="background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(4px);">
+                            <span class="w-2 h-2 rounded-circle bg-rose-500 animate-ping"></span>
+                            <span>LIVE CAM STAMP</span>
+                        </div>
+                    </template>
+
+                    <!-- Live Bottom Watermark Preview (mirrors actual stamped photo) -->
+                    <template x-if="cameraReady">
+                        <div class="position-absolute bottom-0 start-0 end-0 px-3 py-2 text-white"
+                             style="background: linear-gradient(180deg, rgba(15,23,42,0) 0%, rgba(15,23,42,0.88) 45%, rgba(15,23,42,0.96) 100%);">
+                            <div class="d-flex flex-wrap align-items-end justify-content-between gap-2">
+                                <div>
+                                    <div class="fw-bold text-xs d-flex align-items-center gap-1.5">
+                                        <i class="fa-solid fa-user-check text-teal-400"></i>
+                                        <span x-text="matchedEmployee ? `${matchedEmployee.full_name} (${matchedEmployee.employee_code})` : 'Klik tombol Scan Wajah untuk identifikasi'"></span>
+                                        <template x-if="matchedEmployee">
+                                            <span class="badge bg-emerald-600 text-white text-[9px]" x-text="`Match ${matchedScore}%`"></span>
+                                        </template>
+                                    </div>
+                                    <div class="text-[10px] font-mono text-slate-200 mt-0.5">
+                                        <i class="fa-solid fa-location-dot text-amber-400 me-1"></i>
+                                        <span x-text="branch.name"></span>
+                                        &bull;
+                                        <span x-text="gpsReady ? `${gpsLat.toFixed(6)}, ${gpsLng.toFixed(6)} (${distanceM}m)` : 'GPS belum siap'"></span>
+                                        <span x-show="gpsValid" class="text-emerald-400 fw-bold ms-1">✓ VALID &le;<span x-text="branch.radius_m"></span>m</span>
+                                    </div>
+                                </div>
+                                <div class="text-end font-mono">
+                                    <div class="fw-black text-xs text-teal-300" x-text="liveTimeStr + ' WIB'"></div>
+                                    <div class="text-[10px] text-slate-300" x-text="liveDateStr"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Primary Scan Control Bar (On-Demand, Stops Immediately After Result) -->
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button type="button"
+                            @click="scanFaceNow()"
+                            :disabled="!aiReady || !cameraReady || scanState === 'scanning' || faceReadyCount === 0"
+                            class="btn btn-primary fw-bold px-4 py-2.5 flex-grow-1 shadow-sm d-flex align-items-center justify-content-center gap-2">
+                        <i class="fa-solid" :class="scanState === 'scanning' ? 'fa-spinner fa-spin' : 'fa-face-viewfinder'"></i>
+                        <span x-text="scanState === 'scanning' ? 'Sedang Mengenali Wajah...' : (matchedEmployee ? 'Scan Ulang / Karyawan Berikutnya' : 'SCAN WAJAH SEKARANG')"></span>
+                    </button>
+
+                    <template x-if="matchedEmployee || scanState === 'not_found'">
+                        <button type="button" @click="resetScan()" class="btn btn-outline-secondary fw-semibold px-3 py-2.5 text-xs text-nowrap">
+                            <i class="fa-solid fa-rotate-left me-1"></i> Reset
+                        </button>
+                    </template>
+                </div>
+
+                <!-- Feedback Toast / Alert Banner -->
+                <template x-if="feedbackMsg">
+                    <div class="p-3 rounded-xl border text-xs fw-semibold d-flex align-items-center justify-content-between gap-2"
+                         :class="feedbackOk ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'">
+                        <div class="d-flex align-items-center gap-2">
+                            <i class="fa-solid fs-5" :class="feedbackOk ? 'fa-circle-check text-emerald-600' : 'fa-circle-exclamation text-rose-600'"></i>
+                            <span x-text="feedbackMsg"></span>
+                        </div>
+                        <button type="button" @click="feedbackMsg = ''" class="btn-close btn-sm"></button>
+                    </div>
+                </template>
+
+                <!-- Scan Result / Detected Employee Action Card -->
+                <div class="p-3.5 rounded-xl border"
+                     :class="matchedEmployee ? 'bg-emerald-50/40 border-emerald-300' : (scanState === 'not_found' ? 'bg-amber-50/70 border-amber-300' : 'bg-slate-50/70 border-slate-200')">
+
+                    <!-- State: Idle -->
+                    <template x-if="!matchedEmployee && scanState !== 'not_found'">
+                        <div class="d-flex align-items-center gap-3 text-slate-600">
+                            <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200 d-flex align-items-center justify-content-center flex-shrink-0">
+                                <i class="fa-solid fa-hand-pointer fs-5"></i>
+                            </div>
+                            <div class="text-xs">
+                                <div class="fw-bold text-slate-800" x-text="scanState === 'scanning' ? 'Mencocokkan wajah dengan database karyawan...' : 'Siap Memindai (Mode Hemat CPU — Tidak Loop)'"></div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    Minta karyawan menghadap kamera, lalu klik <strong>SCAN WAJAH SEKARANG</strong>. Setelah wajah dikenali, sistem otomatis berhenti memindai dan langsung menampilkan tombol Clock In / Clock Out.
+                                    <template x-if="faceReadyCount === 0">
+                                        <span class="text-amber-700 fw-semibold d-block mt-1">
+                                            ⚠ Belum ada karyawan dengan foto wajah terdaftar di cabang ini.
+                                            <a href="{{ route('hris.employees.index') }}" class="text-primary fw-bold text-decoration-underline">Daftar wajah karyawan di sini</a>.
+                                        </span>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- State: Not Found -->
+                    <template x-if="!matchedEmployee && scanState === 'not_found'">
+                        <div class="d-flex align-items-center gap-3 text-amber-900">
+                            <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 border border-amber-300 d-flex align-items-center justify-content-center flex-shrink-0">
+                                <i class="fa-solid fa-user-xmark fs-5"></i>
+                            </div>
+                            <div class="text-xs">
+                                <div class="fw-bold">Hasil Scan: Wajah Tidak Dikenali (Sistem Berhenti)</div>
+                                <div class="text-[11px] text-amber-800 mt-0.5" x-text="scanHint"></div>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- State: Matched & Paused -->
+                    <template x-if="matchedEmployee">
+                        <div class="space-y-3">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                                <div class="d-flex align-items-center gap-3">
+                                    <img :src="matchedEmployee.face_photo_url" x-show="matchedEmployee.face_photo_url"
+                                         class="rounded-xl border-2 border-emerald-400 object-cover flex-shrink-0" style="width: 54px; height: 54px;">
+                                    <div>
+                                        <div class="d-flex flex-wrap align-items-center gap-2">
+                                            <span class="fw-black text-slate-900 fs-6" x-text="matchedEmployee.full_name"></span>
+                                            <span class="badge bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-mono"
+                                                  x-text="`Face Match ${matchedScore}%`"></span>
+                                            <span class="badge bg-slate-200 text-slate-700 text-[10px]">Scan Terhenti</span>
+                                        </div>
+                                        <div class="text-xs text-slate-500">
+                                            <span class="font-mono" x-text="matchedEmployee.employee_code"></span> &bull;
+                                            <span x-text="matchedEmployee.position"></span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Running Timer if already Clocked In -->
+                                <template x-if="matchedEmployee.attendance && matchedEmployee.attendance.status === 'clocked_in'">
+                                    <div class="px-3 py-1.5 rounded-xl bg-emerald-900 text-white text-end">
+                                        <div class="text-[9px] text-emerald-300 text-uppercase fw-bold">Running Tracking Time</div>
+                                        <div class="font-mono fw-black fs-5 text-nowrap" x-text="formatElapsed(matchedEmployee.attendance.clock_in_iso)"></div>
+                                        <div class="text-[10px] text-emerald-200 font-mono" x-text="`Masuk: ${matchedEmployee.attendance.clock_in_time} WIB`"></div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- Action Buttons based on Today's Attendance State -->
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <!-- Case 1: Belum Clock In -->
+                                <template x-if="!matchedEmployee.attendance">
+                                    <button type="button"
+                                            @click="submitAttendance('clock_in')"
+                                            :disabled="submitting || !gpsValid || !cameraReady"
+                                            class="btn btn-success fw-bold px-4 py-2.5 flex-grow-1 shadow-sm d-flex align-items-center justify-content-center gap-2">
+                                        <i class="fa-solid" :class="submitting ? 'fa-spinner fa-spin' : 'fa-right-to-bracket'"></i>
+                                        <span x-text="submitting ? 'Memproses Cam Stamp...' : 'CLOCK IN SEKARANG (LIVE CAM STAMP)'"></span>
+                                    </button>
+                                </template>
+
+                                <!-- Case 2: Sudah Clock In -> Siap Clock Out -->
+                                <template x-if="matchedEmployee.attendance && matchedEmployee.attendance.status === 'clocked_in'">
+                                    <button type="button"
+                                            @click="submitAttendance('clock_out')"
+                                            :disabled="submitting || !gpsValid || !cameraReady"
+                                            class="btn btn-warning text-dark fw-bold px-4 py-2.5 flex-grow-1 shadow-sm d-flex align-items-center justify-content-center gap-2">
+                                        <i class="fa-solid" :class="submitting ? 'fa-spinner fa-spin' : 'fa-right-from-bracket'"></i>
+                                        <span x-text="submitting ? 'Memproses Cam Stamp...' : 'CLOCK OUT SEKARANG (SELESAI KERJA)'"></span>
+                                    </button>
+                                </template>
+
+                                <!-- Case 3: Sudah Selesai Hari Ini -->
+                                <template x-if="matchedEmployee.attendance && matchedEmployee.attendance.status === 'completed'">
+                                    <div class="w-100 p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs d-flex align-items-center justify-content-between">
+                                        <div>
+                                            <i class="fa-solid fa-circle-check text-blue-600 me-1"></i>
+                                            <strong>Absensi Hari Ini Selesai:</strong>
+                                            Masuk <span class="font-mono fw-bold" x-text="matchedEmployee.attendance.clock_in_time"></span>
+                                            &rarr; Pulang <span class="font-mono fw-bold" x-text="matchedEmployee.attendance.clock_out_time"></span>
+                                        </div>
+                                        <span class="badge bg-blue-600 text-white font-mono" x-text="matchedEmployee.attendance.duration_formatted"></span>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <template x-if="!gpsValid">
+                                <div class="text-[11px] text-rose-700 fw-semibold">
+                                    <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                                    Tombol absen terkunci karena lokasi perangkat belum valid dalam radius <span x-text="branch.radius_m"></span> meter dari titik cabang.
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Last Saved Cam Stamp Preview -->
+                <template x-if="lastStampPhoto">
+                    <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 d-flex align-items-center gap-3">
+                        <img :src="lastStampPhoto" @click="previewPhotoUrl = lastStampPhoto"
+                             class="rounded-lg border border-emerald-300 object-cover cursor-pointer" style="width: 112px; height: 74px;">
+                        <div class="text-xs">
+                            <div class="fw-bold text-emerald-900">Bukti Cam Stamp Tersimpan</div>
+                            <div class="text-[11px] text-emerald-700 mt-0.5" x-text="lastStampCaption"></div>
+                            <button type="button" @click="previewPhotoUrl = lastStampPhoto" class="btn btn-link p-0 text-[11px] fw-bold text-emerald-800 mt-1">
+                                <i class="fa-solid fa-magnifying-glass-plus me-0.5"></i> Perbesar Bukti Foto
+                            </button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- RIGHT: Live Running Tracking Board Hari Ini (5 cols) -->
+        <div class="lg:col-span-5 space-y-3">
+
+            <!-- Panel 1: Sedang Bekerja (Live Running Tracking Time) -->
+            <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+                <div class="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 d-flex align-items-center justify-content-between">
+                    <div class="fw-bold text-emerald-900 text-xs d-flex align-items-center gap-1.5">
+                        <i class="fa-solid fa-stopwatch text-emerald-600"></i>
+                        <span>Sedang Bekerja (Running Tracking Time)</span>
+                    </div>
+                    <span class="badge bg-emerald-600 text-white rounded-pill text-[10px]" x-text="workingList.length"></span>
+                </div>
+
+                <div class="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                    <template x-if="workingList.length === 0">
+                        <div class="p-4 text-center text-xs text-slate-400">
+                            Belum ada karyawan yang sedang Clock In hari ini.
+                        </div>
+                    </template>
+                    <template x-for="emp in workingList" :key="emp.id">
+                        <div class="px-3.5 py-2.5 d-flex align-items-center justify-content-between gap-2 hover:bg-slate-50">
+                            <div class="d-flex align-items-center gap-2.5 min-w-0">
+                                <img x-show="emp.attendance.clock_in_photo_url" :src="emp.attendance.clock_in_photo_url"
+                                     @click="previewPhotoUrl = emp.attendance.clock_in_photo_url"
+                                     class="rounded-lg border border-emerald-200 object-cover cursor-pointer flex-shrink-0" style="width: 44px; height: 34px;"
+                                     title="Klik untuk lihat foto Cam Stamp Clock In">
+                                <div class="min-w-0">
+                                    <div class="fw-bold text-slate-800 text-xs text-truncate" x-text="emp.full_name"></div>
+                                    <div class="text-[10px] text-slate-500 font-mono">
+                                        In <strong x-text="emp.attendance.clock_in_time"></strong>
+                                        &bull; <span x-text="emp.attendance.clock_in_distance_m + 'm'"></span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="text-end flex-shrink-0">
+                                <div class="font-mono fw-black text-sm text-emerald-700" x-text="formatElapsed(emp.attendance.clock_in_iso)"></div>
+                                <div class="text-[9px] text-emerald-600 fw-semibold">LIVE RUNNING</div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Panel 2: Selesai Shift Hari Ini -->
+            <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+                <div class="px-4 py-2.5 bg-blue-50 border-b border-blue-200 d-flex align-items-center justify-content-between">
+                    <div class="fw-bold text-blue-900 text-xs d-flex align-items-center gap-1.5">
+                        <i class="fa-solid fa-circle-check text-blue-600"></i>
+                        <span>Selesai Shift Hari Ini (Clocked Out)</span>
+                    </div>
+                    <span class="badge bg-blue-600 text-white rounded-pill text-[10px]" x-text="completedList.length"></span>
+                </div>
+
+                <div class="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                    <template x-if="completedList.length === 0">
+                        <div class="p-4 text-center text-xs text-slate-400">
+                            Belum ada karyawan yang Clock Out hari ini.
+                        </div>
+                    </template>
+                    <template x-for="emp in completedList" :key="emp.id">
+                        <div class="px-3.5 py-2.5 d-flex align-items-center justify-content-between gap-2">
+                            <div class="min-w-0">
+                                <div class="fw-bold text-slate-800 text-xs text-truncate" x-text="emp.full_name"></div>
+                                <div class="text-[10px] text-slate-500 font-mono">
+                                    <span x-text="emp.attendance.clock_in_time"></span> &rarr; <span x-text="emp.attendance.clock_out_time"></span>
+                                </div>
+                            </div>
+                            <div class="d-flex align-items-center gap-1.5 flex-shrink-0">
+                                <span class="badge bg-blue-50 text-blue-800 border border-blue-200 font-mono text-[10px]"
+                                      x-text="emp.attendance.duration_formatted"></span>
+                                <button type="button" x-show="emp.attendance.clock_in_photo_url"
+                                        @click="previewPhotoUrl = emp.attendance.clock_in_photo_url"
+                                        class="btn btn-xs btn-light border text-[10px] px-1.5 py-0.5" title="Foto Masuk">In</button>
+                                <button type="button" x-show="emp.attendance.clock_out_photo_url"
+                                        @click="previewPhotoUrl = emp.attendance.clock_out_photo_url"
+                                        class="btn btn-xs btn-light border text-[10px] px-1.5 py-0.5" title="Foto Pulang">Out</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Panel 3: Belum Absen Hari Ini -->
+            <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+                <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 d-flex align-items-center justify-content-between">
+                    <div class="fw-bold text-slate-700 text-xs">Belum Absen Hari Ini</div>
+                    <span class="badge bg-slate-200 text-slate-700 rounded-pill text-[10px]" x-text="pendingList.length"></span>
+                </div>
+                <div class="p-2.5 d-flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                    <template x-if="pendingList.length === 0">
+                        <span class="text-xs text-emerald-700 fw-semibold px-1">Semua karyawan aktif sudah absen hari ini!</span>
+                    </template>
+                    <template x-for="emp in pendingList" :key="emp.id">
+                        <span class="badge border text-[11px] fw-semibold px-2 py-1 d-inline-flex align-items-center gap-1"
+                              :class="emp.has_face ? 'bg-white text-slate-700 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200'">
+                            <span x-text="emp.full_name"></span>
+                            <template x-if="!emp.has_face">
+                                <i class="fa-solid fa-triangle-exclamation text-amber-500" title="Belum registrasi wajah"></i>
+                            </template>
+                        </span>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Preview Foto Cam Stamp -->
+    <div x-show="previewPhotoUrl" x-cloak
+         class="fixed inset-0 z-50 flex items-center justify-center p-4"
+         style="background-color: rgba(15,23,42,0.75); backdrop-filter: blur(2px);"
+         @click.self="previewPhotoUrl = null">
+        <div class="bg-white rounded-xl shadow-2xl overflow-hidden max-w-3xl w-full" @click.stop>
+            <div class="px-4 py-2.5 bg-slate-900 text-white d-flex align-items-center justify-content-between">
+                <span class="fw-bold text-xs"><i class="fa-solid fa-image me-1.5 text-teal-400"></i>Bukti Foto Live Cam Stamp</span>
+                <button type="button" @click="previewPhotoUrl = null" class="btn btn-sm btn-outline-light rounded-circle" style="width: 28px; height: 28px; padding: 0;">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="p-2 bg-slate-950 text-center">
+                <img :src="previewPhotoUrl" class="img-fluid rounded-lg mx-auto" style="max-height: 75vh;">
+            </div>
+        </div>
+    </div>
+</div>
+
+@php
+    $branchConfig = [
+        'id' => $activeBranch?->id,
+        'name' => $activeBranch?->nama_cabang ?? 'Cabang Belum Dipilih',
+        'lat' => $activeBranch?->latitude,
+        'lng' => $activeBranch?->longitude,
+        'radius_m' => $activeBranch?->attendance_radius_m ?: 100,
+        'has_geofence' => $activeBranch ? $activeBranch->hasValidGeofence() : false,
+    ];
+@endphp
+<script src="{{ asset('vendor/face-api/face-api.js') }}"></script>
+<script>
+function hrisAttendanceKiosk() {
+    const serverInitialMs = {{ (int) round($serverNow->valueOf()) }};
+    const clientOffsetMs = serverInitialMs - Date.now();
+
+    return {
+        branch: @json($branchConfig),
+        employees: @json($kioskEmployees),
+
+        // Live server-synced clock
+        serverOffsetMs: clientOffsetMs,
+        nowMs: serverInitialMs,
+        liveTimeStr: '{{ $serverNow->format('H:i:s') }}',
+        liveDateStr: '{{ $serverNow->translatedFormat('l, d M Y') }}',
+
+        // GPS Geofence state
+        gpsReady: false,
+        gpsLat: 0,
+        gpsLng: 0,
+        gpsAccuracy: 0,
+        distanceM: 999999,
+        gpsStatusText: 'Mencari sinyal GPS...',
+        gpsWatchId: null,
+
+        // Camera & On-Demand Face Recognition state (NO background loop)
+        cameraReady: false,
+        cameraError: '',
+        aiReady: false,
+        aiStatusText: 'Memuat AI...',
+        mediaStream: null,
+        faceMatcher: null,
+        scanState: 'idle', // 'idle' | 'scanning' | 'matched' | 'not_found'
+        scanHint: '',
+        matchedEmployee: null,
+        matchedScore: 0,
+        submitting: false,
+        feedbackMsg: '',
+        feedbackOk: false,
+        lastStampPhoto: null,
+        lastStampCaption: '',
+        previewPhotoUrl: null,
+
+        get faceReadyCount() {
+            return this.employees.filter(e => e.has_face).length;
+        },
+        get gpsValid() {
+            return this.branch.has_geofence && this.gpsReady && this.distanceM <= this.branch.radius_m;
+        },
+        get workingList() {
+            return this.employees.filter(e => e.attendance && e.attendance.status === 'clocked_in');
+        },
+        get completedList() {
+            return this.employees.filter(e => e.attendance && e.attendance.status === 'completed');
+        },
+        get pendingList() {
+            return this.employees.filter(e => !e.attendance);
+        },
+
+        async init() {
+            this.startClockLoop();
+            this.syncServerClock();
+            this.startGpsWatch();
+            await this.startCamera();
+            await this.loadFaceModels();
+        },
+
+        startClockLoop() {
+            const hari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+            const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+            const tick = () => {
+                this.nowMs = Date.now() + this.serverOffsetMs;
+                const wib = new Date(this.nowMs + (7 * 3600 * 1000));
+                const hh = String(wib.getUTCHours()).padStart(2, '0');
+                const mm = String(wib.getUTCMinutes()).padStart(2, '0');
+                const ss = String(wib.getUTCSeconds()).padStart(2, '0');
+                this.liveTimeStr = `${hh}:${mm}:${ss}`;
+                this.liveDateStr = `${hari[wib.getUTCDay()]}, ${String(wib.getUTCDate()).padStart(2, '0')} ${bulan[wib.getUTCMonth()]} ${wib.getUTCFullYear()}`;
+            };
+            tick();
+            setInterval(tick, 1000);
+            setInterval(() => this.syncServerClock(), 60000);
+        },
+
+        async syncServerClock() {
+            try {
+                const t0 = Date.now();
+                const res = await fetch('{{ route('hris.attendance.server-time') }}', { headers: { 'Accept': 'application/json' } });
+                if (!res.ok) return;
+                const data = await res.json();
+                const rtt = Date.now() - t0;
+                this.serverOffsetMs = (data.timestamp_ms + Math.round(rtt / 2)) - Date.now();
+            } catch (_) {}
+        },
+
+        formatElapsed(clockInIso) {
+            if (!clockInIso) return '00:00:00';
+            const startMs = Date.parse(clockInIso);
+            const diffSec = Math.max(0, Math.floor((this.nowMs - startMs) / 1000));
+            const h = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+            const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+            const s = String(diffSec % 60).padStart(2, '0');
+            return `${h}:${m}:${s}`;
+        },
+
+        haversineMeters(lat1, lng1, lat2, lng2) {
+            const R = 6371000;
+            const toRad = d => d * Math.PI / 180;
+            const dLat = toRad(lat2 - lat1);
+            const dLng = toRad(lng2 - lng1);
+            const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+            return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+        },
+
+        startGpsWatch() {
+            if (!navigator.geolocation) {
+                this.gpsStatusText = 'Browser tidak mendukung GPS';
+                return;
+            }
+            const onPos = (pos) => {
+                this.gpsLat = pos.coords.latitude;
+                this.gpsLng = pos.coords.longitude;
+                this.gpsAccuracy = pos.coords.accuracy || 0;
+                this.gpsReady = true;
+                if (this.branch.has_geofence) {
+                    this.distanceM = this.haversineMeters(this.gpsLat, this.gpsLng, Number(this.branch.lat), Number(this.branch.lng));
+                }
+            };
+            const onErr = (err) => {
+                this.gpsReady = false;
+                this.gpsStatusText = 'Izin GPS ditolak / tidak tersedia: ' + err.message;
+            };
+            navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 });
+            this.gpsWatchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 5000 });
+        },
+
+        refreshGps() {
+            this.gpsStatusText = 'Memperbarui posisi GPS...';
+            if (this.gpsWatchId !== null && navigator.geolocation) {
+                navigator.geolocation.clearWatch(this.gpsWatchId);
+            }
+            this.startGpsWatch();
+        },
+
+        async startCamera() {
+            const video = document.getElementById('kioskVideo');
+            if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                this.cameraError = 'Webcam tidak terdeteksi atau browser memerlukan HTTPS.';
+                return;
+            }
+            try {
+                this.mediaStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 960 }, height: { ideal: 600 }, facingMode: 'user' },
+                    audio: false
+                });
+                video.srcObject = this.mediaStream;
+                await video.play();
+                this.cameraReady = true;
+                this.cameraError = '';
+            } catch (e) {
+                this.cameraReady = false;
+                this.cameraError = 'Gagal membuka webcam: ' + e.message;
+            }
+        },
+
+        async loadFaceModels() {
+            try {
+                const modelUrl = '{{ asset('vendor/face-api/models') }}';
+                await Promise.all([
+                    faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
+                    faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
+                    faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
+                ]);
+
+                const labeled = [];
+                for (const emp of this.employees) {
+                    if (emp.has_face && Array.isArray(emp.descriptors) && emp.descriptors.length > 0) {
+                        const vecs = emp.descriptors
+                            .filter(v => Array.isArray(v) && v.length === 128)
+                            .map(v => new Float32Array(v));
+                        if (vecs.length > 0) {
+                            labeled.push(new faceapi.LabeledFaceDescriptors(String(emp.id), vecs));
+                        }
+                    }
+                }
+
+                if (labeled.length > 0) {
+                    this.faceMatcher = new faceapi.FaceMatcher(labeled, 0.54);
+                    this.aiReady = true;
+                    this.aiStatusText = `AI Siap (${labeled.length} Wajah)`;
+                } else {
+                    this.aiReady = true;
+                    this.aiStatusText = 'AI Siap (0 Wajah)';
+                }
+            } catch (e) {
+                this.aiStatusText = 'Error AI: ' + e.message;
+            }
+        },
+
+        clearOverlay() {
+            const overlay = document.getElementById('kioskOverlay');
+            if (overlay) {
+                const ctx = overlay.getContext('2d');
+                ctx.clearRect(0, 0, overlay.width, overlay.height);
+            }
+        },
+
+        drawBox(video, box, labelText, boxColor) {
+            const overlay = document.getElementById('kioskOverlay');
+            if (!overlay || !video) return;
+            overlay.width = video.videoWidth;
+            overlay.height = video.videoHeight;
+            const ctx = overlay.getContext('2d');
+            ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+            const mirroredX = overlay.width - box.x - box.width;
+            ctx.strokeStyle = boxColor;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(mirroredX, box.y, box.width, box.height);
+
+            ctx.font = 'bold 14px system-ui, sans-serif';
+            const textW = ctx.measureText(labelText).width + 16;
+            ctx.fillStyle = boxColor;
+            ctx.fillRect(mirroredX, Math.max(0, box.y - 26), textW, 24);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(labelText, mirroredX + 8, Math.max(17, box.y - 9));
+        },
+
+        resetScan() {
+            this.scanState = 'idle';
+            this.scanHint = '';
+            this.matchedEmployee = null;
+            this.matchedScore = 0;
+            this.feedbackMsg = '';
+            this.clearOverlay();
+        },
+
+        /**
+         * On-Demand Face Recognition:
+         * Berjalan saat tombol ditekan, mencoba maksimal 5 frame cepat (~1.5 detik),
+         * lalu LANGSUNG BERHENTI (stop) begitu hasil keluar!
+         */
+        async scanFaceNow() {
+            if (!this.aiReady || !this.cameraReady || this.scanState === 'scanning') return;
+            if (!this.faceMatcher) {
+                this.scanState = 'not_found';
+                this.scanHint = 'Belum ada karyawan dengan foto wajah terdaftar di cabang ini. Registrasi wajah dulu di menu Data Karyawan.';
+                return;
+            }
+
+            const video = document.getElementById('kioskVideo');
+            if (!video || video.paused || video.readyState < 2) {
+                this.scanState = 'not_found';
+                this.scanHint = 'Kamera belum siap. Klik Aktifkan Kamera lalu coba lagi.';
+                return;
+            }
+
+            this.scanState = 'scanning';
+            this.scanHint = '';
+            this.matchedEmployee = null;
+            this.matchedScore = 0;
+            this.feedbackMsg = '';
+            this.clearOverlay();
+
+            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
+            let sawAnyFace = false;
+            let lastBox = null;
+
+            try {
+                for (let attempt = 0; attempt < 5; attempt++) {
+                    const detection = await faceapi
+                        .detectSingleFace(video, opts)
+                        .withFaceLandmarks(true)
+                        .withFaceDescriptor();
+
+                    if (detection) {
+                        sawAnyFace = true;
+                        lastBox = detection.detection.box;
+                        const best = this.faceMatcher.findBestMatch(detection.descriptor);
+
+                        if (best.label !== 'unknown') {
+                            const emp = this.employees.find(e => String(e.id) === best.label);
+                            if (emp) {
+                                const score = Math.max(50, Math.min(99, Math.round((1 - best.distance) * 100)));
+                                this.matchedEmployee = emp;
+                                this.matchedScore = score;
+                                this.scanState = 'matched';
+                                this.drawBox(video, lastBox, `${emp.full_name} (${score}%)`, '#10b981');
+                                // Langsung STOP di sini setelah hasil ketemu!
+                                return;
+                            }
+                        }
+                    }
+
+                    // Jeda singkat sebelum frame berikutnya
+                    await new Promise(r => setTimeout(r, 250));
+                }
+
+                // Selesai 5 frame tanpa kecocokan -> STOP dan tampilkan hasil
+                this.scanState = 'not_found';
+                if (sawAnyFace && lastBox) {
+                    this.drawBox(video, lastBox, 'Wajah Tidak Dikenali', '#f59e0b');
+                    this.scanHint = 'Wajah terdeteksi tetapi tidak cocok dengan data karyawan terdaftar di cabang ini. Pastikan pencahayaan cukup atau update foto wajah di Data Karyawan.';
+                } else {
+                    this.scanHint = 'Tidak ada wajah terdeteksi di kamera. Posisikan wajah lurus di tengah layar lalu klik SCAN WAJAH SEKARANG.';
+                }
+            } catch (e) {
+                this.scanState = 'not_found';
+                this.scanHint = 'Gagal memindai wajah: ' + e.message;
+            }
+        },
+
+        generateCamStampPhoto(action) {
+            const video = document.getElementById('kioskVideo');
+            const w = video.videoWidth || 960;
+            const h = video.videoHeight || 600;
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+
+            ctx.drawImage(video, 0, 0, w, h);
+
+            const barH = Math.max(118, Math.round(h * 0.22));
+            const grad = ctx.createLinearGradient(0, h - barH - 20, 0, h);
+            grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+            grad.addColorStop(0.25, 'rgba(15, 23, 42, 0.85)');
+            grad.addColorStop(1, 'rgba(15, 23, 42, 0.96)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, h - barH - 20, w, barH + 20);
+
+            const actionLabel = action === 'clock_in' ? 'CLOCK IN' : 'CLOCK OUT';
+            const badgeColor = action === 'clock_in' ? '#10b981' : '#f59e0b';
+            ctx.fillStyle = badgeColor;
+            ctx.fillRect(20, h - barH + 10, 128, 28);
+            ctx.fillStyle = action === 'clock_in' ? '#ffffff' : '#0f172a';
+            ctx.font = 'bold 15px system-ui, sans-serif';
+            ctx.fillText(actionLabel, 34, h - barH + 29);
+
+            ctx.fillStyle = 'rgba(20, 184, 166, 0.9)';
+            ctx.fillRect(158, h - barH + 10, 165, 28);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 13px system-ui, sans-serif';
+            ctx.fillText(`FACE MATCH ${this.matchedScore}%`, 170, h - barH + 29);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 22px system-ui, sans-serif';
+            ctx.fillText(`${this.matchedEmployee.full_name} (${this.matchedEmployee.employee_code})`, 20, h - barH + 66);
+
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '600 14px monospace';
+            ctx.fillText(
+                `${this.branch.name} | GPS: ${this.gpsLat.toFixed(6)}, ${this.gpsLng.toFixed(6)} | Jarak ${this.distanceM}m (VALID <= ${this.branch.radius_m}m)`,
+                20,
+                h - barH + 92
+            );
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#5eead4';
+            ctx.font = 'bold 26px monospace';
+            ctx.fillText(`${this.liveTimeStr} WIB`, w - 20, h - barH + 54);
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = '600 15px system-ui, sans-serif';
+            ctx.fillText(this.liveDateStr, w - 20, h - barH + 78);
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '12px monospace';
+            ctx.fillText('SNAPRINT HRIS LIVE CAM STAMP', w - 20, h - barH + 98);
+            ctx.textAlign = 'left';
+
+            return canvas.toDataURL('image/jpeg', 0.88);
+        },
+
+        async submitAttendance(action) {
+            if (!this.matchedEmployee || !this.gpsValid || !this.cameraReady || this.submitting) return;
+            this.submitting = true;
+            this.feedbackMsg = '';
+
+            try {
+                await this.syncServerClock();
+                const stampedBase64 = this.generateCamStampPhoto(action);
+
+                const res = await fetch('{{ route('hris.attendance.record') }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                    },
+                    body: JSON.stringify({
+                        employee_id: this.matchedEmployee.id,
+                        action: action,
+                        latitude: this.gpsLat,
+                        longitude: this.gpsLng,
+                        face_score: this.matchedScore,
+                        photo_base64: stampedBase64,
+                    })
+                });
+
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    this.feedbackOk = true;
+                    this.feedbackMsg = data.message;
+                    this.lastStampPhoto = action === 'clock_in'
+                        ? (data.attendance.clock_in_photo_url || stampedBase64)
+                        : (data.attendance.clock_out_photo_url || stampedBase64);
+                    this.lastStampCaption = `${this.matchedEmployee.full_name} · ${action === 'clock_in' ? 'CLOCK IN' : 'CLOCK OUT'} · ${this.liveDateStr} ${this.liveTimeStr} WIB`;
+
+                    const idx = this.employees.findIndex(e => e.id === this.matchedEmployee.id);
+                    if (idx !== -1) {
+                        this.employees[idx].attendance = data.attendance;
+                        this.matchedEmployee = this.employees[idx];
+                    }
+                } else {
+                    this.feedbackOk = false;
+                    this.feedbackMsg = data.message || 'Gagal mencatat absensi.';
+                }
+            } catch (e) {
+                this.feedbackOk = false;
+                this.feedbackMsg = 'Error koneksi ke server: ' + e.message;
+            } finally {
+                this.submitting = false;
+            }
+        }
+    };
+}
+</script>
+@endsection

@@ -728,6 +728,43 @@ class SalesController extends Controller
     }
 
     /**
+     * Download crisp server-side A4 PDF invoice (replaces unreliable client-side html2pdf).
+     */
+    public function downloadInvoicePdf($invoice_number)
+    {
+        $transaction = Transaction::with(['user', 'branch', 'transactionDetails.material', 'payments'])
+            ->where('invoice_number', $invoice_number)
+            ->firstOrFail();
+
+        $paymentId = request('payment_id');
+        $activePayment = null;
+        if ($paymentId && $transaction->payments) {
+            $activePayment = $transaction->payments->where('id', $paymentId)->first();
+        }
+
+        $logoBase64 = null;
+        $logoPath = public_path('images/logosnaprint.jpeg');
+        if (!file_exists($logoPath)) {
+            $logoPath = public_path('logosnaprint.jpeg');
+        }
+        if (file_exists($logoPath)) {
+            $mime = mime_content_type($logoPath) ?: 'image/jpeg';
+            $logoBase64 = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($logoPath));
+        }
+
+        $safeInv = preg_replace('/[^A-Za-z0-9_\-]/', '_', (string) $transaction->invoice_number);
+        $suffix = ($activePayment && !empty($activePayment->payer_name))
+            ? '_' . \Illuminate\Support\Str::slug($activePayment->payer_name)
+            : '';
+        $filename = "Faktur_{$safeInv}{$suffix}.pdf";
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('sales.invoice_pdf', compact('transaction', 'activePayment', 'logoBase64'))
+            ->setPaper('a4', 'portrait');
+
+        return $pdf->download($filename);
+    }
+
+    /**
      * Send PDF Invoice directly to customer WhatsApp via WhatsApp Gateway API (Fonnte).
      */
     public function sendWhatsAppPdf(Request $request)
