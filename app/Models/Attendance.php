@@ -73,7 +73,11 @@ class Attendance extends Model
         if (!$this->clock_in_photo_path) {
             return null;
         }
-        return route('hris.media', ['path' => $this->clock_in_photo_path]);
+        $cleanPath = ltrim($this->clock_in_photo_path, '/');
+        if (is_file(public_path('storage/' . $cleanPath))) {
+            return asset('storage/' . $cleanPath);
+        }
+        return route('hris.media', ['path' => $cleanPath]);
     }
 
     public function getClockOutPhotoUrlAttribute(): ?string
@@ -81,7 +85,11 @@ class Attendance extends Model
         if (!$this->clock_out_photo_path) {
             return null;
         }
-        return route('hris.media', ['path' => $this->clock_out_photo_path]);
+        $cleanPath = ltrim($this->clock_out_photo_path, '/');
+        if (is_file(public_path('storage/' . $cleanPath))) {
+            return asset('storage/' . $cleanPath);
+        }
+        return route('hris.media', ['path' => $cleanPath]);
     }
 
     public function getDurationFormattedAttribute(): string

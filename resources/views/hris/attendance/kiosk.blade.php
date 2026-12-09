@@ -170,7 +170,7 @@
                     <!-- Live Top-Right Status Badge -->
                     <template x-if="cameraReady">
                         <div class="position-absolute top-3 end-3 d-flex align-items-center gap-1.5 px-2.5 py-1 rounded-pill text-[11px] fw-bold text-white"
-                             style="background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(4px);">
+                             style="background: rgba(15, 23, 42, 0.82);">
                             <span class="w-2 h-2 rounded-circle bg-rose-500 animate-ping"></span>
                             <span>LIVE CAM STAMP</span>
                         </div>
@@ -392,6 +392,7 @@
                         <div class="px-3.5 py-2.5 d-flex align-items-center justify-content-between gap-2 hover:bg-slate-50">
                             <div class="d-flex align-items-center gap-2.5 min-w-0">
                                 <img x-show="emp.attendance.clock_in_photo_url" :src="emp.attendance.clock_in_photo_url"
+                                     loading="lazy" decoding="async"
                                      @click="previewPhotoUrl = emp.attendance.clock_in_photo_url"
                                      class="rounded-lg border border-emerald-200 object-cover cursor-pointer flex-shrink-0" style="width: 44px; height: 34px;"
                                      title="Klik untuk lihat foto Cam Stamp Clock In">
@@ -478,7 +479,7 @@
     <!-- Modal Preview Foto Cam Stamp -->
     <div x-show="previewPhotoUrl" x-cloak
          class="fixed inset-0 z-50 flex items-center justify-center p-4"
-         style="background-color: rgba(15,23,42,0.75); backdrop-filter: blur(2px);"
+         style="background-color: rgba(15,23,42,0.78);"
          @click.self="previewPhotoUrl = null">
         <div class="bg-white rounded-xl shadow-2xl overflow-hidden max-w-3xl w-full" @click.stop>
             <div class="px-4 py-2.5 bg-slate-900 text-white d-flex align-items-center justify-content-between">
@@ -504,8 +505,26 @@
         'has_geofence' => $activeBranch ? $activeBranch->hasValidGeofence() : false,
     ];
 @endphp
-<script src="{{ asset('vendor/face-api/face-api.js') }}"></script>
 <script>
+// Non-blocking lazy loader untuk face-api.js agar halaman & kamera langsung terbuka tanpa delay
+window.__snaprintKioskScriptPromise = window.__snaprintKioskScriptPromise || null;
+function loadKioskFaceApiScript() {
+    if (typeof window.faceapi !== 'undefined') return Promise.resolve();
+    if (window.__snaprintKioskScriptPromise) return window.__snaprintKioskScriptPromise;
+    window.__snaprintKioskScriptPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = '{{ asset('vendor/face-api/face-api.js') }}';
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => {
+            window.__snaprintKioskScriptPromise = null;
+            reject(new Error('Gagal memuat face-api.js (cek koneksi lalu refresh)'));
+        };
+        document.head.appendChild(s);
+    });
+    return window.__snaprintKioskScriptPromise;
+}
+
 function hrisAttendanceKiosk() {
     const serverInitialMs = {{ (int) round($serverNow->valueOf()) }};
     const clientOffsetMs = serverInitialMs - Date.now();
@@ -529,12 +548,11 @@ function hrisAttendanceKiosk() {
         gpsStatusText: 'Mencari sinyal GPS...',
         gpsWatchId: null,
 
-        // Camera & On-Demand Face Recognition state (NO background loop)
+        // Camera & On-Demand Face Recognition state (Ringan, Cepat, NO background loop)
         cameraReady: false,
         cameraError: '',
         aiReady: false,
         aiStatusText: 'Memuat AI...',
-        detectorEngine: 'ssd', // 'ssd' (akurat) | 'tiny' (fallback)
         mediaStream: null,
         labeledFaces: [],
         scanState: 'idle', // 'idle' | 'scanning' | 'matched' | 'not_found'
@@ -571,10 +589,9 @@ function hrisAttendanceKiosk() {
 
         async init() {
             this.startClockLoop();
-            this.syncServerClock();
             this.startGpsWatch();
             window.addEventListener('beforeunload', () => this.stopCamera());
-            // Jalankan kamera & muat model AI paralel agar lebih cepat siap
+            // Buka kamera ringan & muat model AI ringan secara paralel (tidak blocking SSR)
             await Promise.all([
                 this.startCamera(),
                 this.loadFaceModels(),
@@ -595,7 +612,8 @@ function hrisAttendanceKiosk() {
             };
             tick();
             setInterval(tick, 1000);
-            setInterval(() => this.syncServerClock(), 60000);
+            // Sinkronisasi ringan setiap 5 menit (SSR sudah menyuplai jam server persis)
+            setInterval(() => this.syncServerClock(), 300000);
         },
 
         async syncServerClock() {
@@ -677,9 +695,9 @@ function hrisAttendanceKiosk() {
                 return;
             }
 
-            // Fallback bertahap agar cocok di semua jenis webcam USB PC/Laptop Windows
+            // Stream ringan 640x480 @ 15fps -> anti lag, hemat RAM/GPU, tetap tajam untuk Cam Stamp
             const constraintCandidates = [
-                { video: { width: { ideal: 960 }, height: { ideal: 600 }, facingMode: 'user' }, audio: false },
+                { video: { width: { ideal: 640, max: 800 }, height: { ideal: 480, max: 600 }, frameRate: { ideal: 15, max: 24 }, facingMode: 'user' }, audio: false },
                 { video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false },
                 { video: { facingMode: 'user' }, audio: false },
                 { video: true, audio: false },
@@ -760,31 +778,17 @@ function hrisAttendanceKiosk() {
         },
 
         async loadFaceModels() {
-            if (typeof window.faceapi === 'undefined') {
-                this.aiReady = false;
-                this.aiStatusText = 'Error: face-api.js gagal dimuat (Refresh halaman)';
-                return;
-            }
             try {
+                this.aiStatusText = 'Memuat AI Cepat...';
+                await loadKioskFaceApiScript();
                 const modelUrl = '{{ asset('vendor/face-api/models') }}';
-                this.aiStatusText = 'Memuat AI HD...';
 
-                try {
-                    await Promise.all([
-                        faceapi.nets.ssdMobilenetv1.loadFromUri(modelUrl),
-                        faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
-                        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
-                    ]);
-                    this.detectorEngine = 'ssd';
-                } catch (ssdErr) {
-                    // Fallback ringan jika perangkat sangat terbatas
-                    await Promise.all([
-                        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
-                        faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
-                        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
-                    ]);
-                    this.detectorEngine = 'tiny';
-                }
+                // Gunakan TinyFaceDetector (193 KB, 29x lebih ringan dari SSD) + Full 68 Landmarks (akurat)
+                await Promise.all([
+                    faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
+                    faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
+                    faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
+                ]);
 
                 this.labeledFaces = [];
                 for (const emp of this.employees) {
@@ -799,10 +803,9 @@ function hrisAttendanceKiosk() {
                 }
 
                 this.aiReady = true;
-                const engineLabel = this.detectorEngine === 'ssd' ? 'SSD-HD' : 'Lite';
                 this.aiStatusText = this.labeledFaces.length > 0
-                    ? `AI Siap (${this.labeledFaces.length} Wajah · ${engineLabel})`
-                    : `AI Siap (0 Wajah · ${engineLabel})`;
+                    ? `AI Siap (${this.labeledFaces.length} Wajah · Fast)`
+                    : 'AI Siap (0 Wajah · Fast)';
             } catch (e) {
                 this.aiReady = false;
                 this.aiStatusText = 'Error AI: ' + e.message;
@@ -810,9 +813,9 @@ function hrisAttendanceKiosk() {
         },
 
         /**
-         * Tangkap frame stabil ke offscreen canvas (<= 640px) agar deteksi GPU/WebGL konsisten & anti-flicker.
+         * Tangkap frame stabil ke offscreen canvas (<= 480px) agar deteksi GPU/WebGL super cepat (~50ms) & anti-freeze.
          */
-        captureAnalysisCanvas(video, maxWidth = 640) {
+        captureAnalysisCanvas(video, maxWidth = 480) {
             const vw = video.videoWidth || 640;
             const vh = video.videoHeight || 480;
             const scale = Math.min(1, maxWidth / vw);
@@ -824,18 +827,20 @@ function hrisAttendanceKiosk() {
         },
 
         async detectFacesOnCanvas(canvas) {
-            if (this.detectorEngine === 'ssd') {
-                const opts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 });
-                return await faceapi
-                    .detectAllFaces(canvas, opts)
+            // Pass 1: 320px super cepat (~40-60ms)
+            let dets = await faceapi
+                .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 }))
+                .withFaceLandmarks()
+                .withFaceDescriptors();
+
+            // Pass 2: fallback 416px hanya jika Pass 1 belum menangkap wajah (posisi agak jauh / redup)
+            if (!dets || dets.length === 0) {
+                dets = await faceapi
+                    .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.30 }))
                     .withFaceLandmarks()
                     .withFaceDescriptors();
             }
-            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
-            return await faceapi
-                .detectAllFaces(canvas, opts)
-                .withFaceLandmarks(true)
-                .withFaceDescriptors();
+            return dets || [];
         },
 
         /**
@@ -983,9 +988,12 @@ function hrisAttendanceKiosk() {
                 let scaleX = 1;
                 let scaleY = 1;
 
+                // Beri 1 frame UI agar status "Memindai..." langsung tampil halus sebelum inferensi
+                await new Promise(r => setTimeout(r, 16));
+
                 // Maksimal 2 snapshot HANYA bila frame #1 belum menangkap wajah (tidak looping!)
                 for (let attempt = 0; attempt < 2; attempt++) {
-                    const snap = this.captureAnalysisCanvas(video, 640);
+                    const snap = this.captureAnalysisCanvas(video, 480);
                     scaleX = snap.scaleX;
                     scaleY = snap.scaleY;
                     const detections = await this.detectFacesOnCanvas(snap.canvas);
@@ -1056,8 +1064,12 @@ function hrisAttendanceKiosk() {
         },
 
         generateCamStampPhoto(sourceCanvas, action, verifiedScore) {
-            const w = sourceCanvas.width || 960;
-            const h = sourceCanvas.height || 600;
+            // Skala optimal maks 720px agar ukuran upload hemat (~45KB, super cepat di Wi-Fi toko) namun teks tetap tajam
+            const sw = sourceCanvas.width || 640;
+            const sh = sourceCanvas.height || 480;
+            const scale = Math.min(1, 720 / sw);
+            const w = Math.max(480, Math.round(sw * scale));
+            const h = Math.max(320, Math.round(sh * scale));
             const canvas = document.createElement('canvas');
             canvas.width = w;
             canvas.height = h;
@@ -1065,53 +1077,53 @@ function hrisAttendanceKiosk() {
 
             ctx.drawImage(sourceCanvas, 0, 0, w, h);
 
-            const barH = Math.max(118, Math.round(h * 0.22));
-            const grad = ctx.createLinearGradient(0, h - barH - 20, 0, h);
+            const barH = Math.max(106, Math.round(h * 0.24));
+            const grad = ctx.createLinearGradient(0, h - barH - 18, 0, h);
             grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
             grad.addColorStop(0.25, 'rgba(15, 23, 42, 0.85)');
             grad.addColorStop(1, 'rgba(15, 23, 42, 0.96)');
             ctx.fillStyle = grad;
-            ctx.fillRect(0, h - barH - 20, w, barH + 20);
+            ctx.fillRect(0, h - barH - 18, w, barH + 18);
 
             const actionLabel = action === 'clock_in' ? 'CLOCK IN' : 'CLOCK OUT';
             const badgeColor = action === 'clock_in' ? '#10b981' : '#f59e0b';
             ctx.fillStyle = badgeColor;
-            ctx.fillRect(20, h - barH + 10, 128, 28);
+            ctx.fillRect(16, h - barH + 8, 114, 24);
             ctx.fillStyle = action === 'clock_in' ? '#ffffff' : '#0f172a';
-            ctx.font = 'bold 15px system-ui, sans-serif';
-            ctx.fillText(actionLabel, 34, h - barH + 29);
+            ctx.font = 'bold 13px system-ui, sans-serif';
+            ctx.fillText(actionLabel, 28, h - barH + 24);
 
             ctx.fillStyle = 'rgba(20, 184, 166, 0.9)';
-            ctx.fillRect(158, h - barH + 10, 165, 28);
+            ctx.fillRect(138, h - barH + 8, 146, 24);
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 13px system-ui, sans-serif';
-            ctx.fillText(`FACE MATCH ${verifiedScore}%`, 170, h - barH + 29);
+            ctx.font = 'bold 12px system-ui, sans-serif';
+            ctx.fillText(`FACE MATCH ${verifiedScore}%`, 148, h - barH + 24);
 
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 22px system-ui, sans-serif';
-            ctx.fillText(`${this.matchedEmployee.full_name} (${this.matchedEmployee.employee_code})`, 20, h - barH + 66);
+            ctx.font = 'bold 18px system-ui, sans-serif';
+            ctx.fillText(`${this.matchedEmployee.full_name} (${this.matchedEmployee.employee_code})`, 16, h - barH + 56);
 
             ctx.fillStyle = '#e2e8f0';
-            ctx.font = '600 14px monospace';
+            ctx.font = '600 12px monospace';
             ctx.fillText(
                 `${this.branch.name} | GPS: ${this.gpsLat.toFixed(6)}, ${this.gpsLng.toFixed(6)} | Jarak ${this.distanceM}m (VALID <= ${this.branch.radius_m}m)`,
-                20,
-                h - barH + 92
+                16,
+                h - barH + 80
             );
 
             ctx.textAlign = 'right';
             ctx.fillStyle = '#5eead4';
-            ctx.font = 'bold 26px monospace';
-            ctx.fillText(`${this.liveTimeStr} WIB`, w - 20, h - barH + 54);
+            ctx.font = 'bold 22px monospace';
+            ctx.fillText(`${this.liveTimeStr} WIB`, w - 16, h - barH + 46);
             ctx.fillStyle = '#f8fafc';
-            ctx.font = '600 15px system-ui, sans-serif';
-            ctx.fillText(this.liveDateStr, w - 20, h - barH + 78);
+            ctx.font = '600 13px system-ui, sans-serif';
+            ctx.fillText(this.liveDateStr, w - 16, h - barH + 66);
             ctx.fillStyle = '#94a3b8';
-            ctx.font = '12px monospace';
-            ctx.fillText('SNAPRINT HRIS LIVE CAM STAMP', w - 20, h - barH + 98);
+            ctx.font = '11px monospace';
+            ctx.fillText('SNAPRINT HRIS LIVE CAM STAMP', w - 16, h - barH + 84);
             ctx.textAlign = 'left';
 
-            return canvas.toDataURL('image/jpeg', 0.88);
+            return canvas.toDataURL('image/jpeg', 0.78);
         },
 
         async submitAttendance(action) {
@@ -1125,24 +1137,28 @@ function hrisAttendanceKiosk() {
 
             this.submitting = true;
             this.feedbackMsg = '';
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 20000);
 
             try {
+                await new Promise(r => setTimeout(r, 16));
+
                 // 1. Tangkap frame live persis di detik tombol ditekan (+ 1 retry ringan jika karyawan baru menunduk melihat mouse)
                 let fullCanvas = null;
                 let foreground = [];
 
                 for (let attempt = 0; attempt < 2; attempt++) {
                     fullCanvas = document.createElement('canvas');
-                    fullCanvas.width = video.videoWidth || 960;
-                    fullCanvas.height = video.videoHeight || 600;
+                    fullCanvas.width = video.videoWidth || 640;
+                    fullCanvas.height = video.videoHeight || 480;
                     fullCanvas.getContext('2d').drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
 
-                    const aiSnap = this.captureAnalysisCanvas(video, 640);
+                    const aiSnap = this.captureAnalysisCanvas(video, 480);
                     const liveDetections = await this.detectFacesOnCanvas(aiSnap.canvas);
                     foreground = this.filterForegroundFaces(liveDetections);
                     if (foreground.length > 0) break;
                     if (attempt === 0) {
-                        await new Promise(r => setTimeout(r, 220));
+                        await new Promise(r => setTimeout(r, 180));
                     }
                 }
 
@@ -1170,14 +1186,14 @@ function hrisAttendanceKiosk() {
                     return;
                 }
 
-                // 2. Sinkronkan jam server tepat detik ini & cetak Cam Stamp dari frame full-res terverifikasi
-                await this.syncServerClock();
+                // 2. Cetak Cam Stamp terkompresi langsung (tanpa extra roundtrip clock; server menyimpan timestamp otoritatif)
                 const verifiedScore = Math.max(this.MIN_SCORE_PCT, liveEval.pct);
                 this.matchedScore = verifiedScore;
                 const stampedBase64 = this.generateCamStampPhoto(fullCanvas, action, verifiedScore);
 
                 const res = await fetch('{{ route('hris.attendance.record') }}', {
                     method: 'POST',
+                    signal: controller.signal,
                     headers: {
                         'Content-Type': 'application/json',
                         'Accept': 'application/json',
@@ -1214,8 +1230,11 @@ function hrisAttendanceKiosk() {
                 }
             } catch (e) {
                 this.feedbackOk = false;
-                this.feedbackMsg = 'Error koneksi ke server: ' + e.message;
+                this.feedbackMsg = e.name === 'AbortError'
+                    ? 'Koneksi ke server lambat/timeout (20 detik). Klik tombol absen sekali lagi.'
+                    : 'Error koneksi ke server: ' + e.message;
             } finally {
+                clearTimeout(timeoutId);
                 this.submitting = false;
             }
         }

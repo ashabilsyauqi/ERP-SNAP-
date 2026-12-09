@@ -503,6 +503,10 @@ class AttendanceController extends Controller
         $ym = now()->format('Y-m');
         $fileName = "hris/attendance/{$ym}/emp_{$employeeId}_{$action}_" . now()->format('Ymd_His') . '.' . $ext;
         Storage::disk('public')->put($fileName, $binary);
+        $fullDiskPath = Storage::disk('public')->path($fileName);
+        @chmod(dirname(dirname($fullDiskPath)), 0755);
+        @chmod(dirname($fullDiskPath), 0755);
+        @chmod($fullDiskPath, 0644);
 
         return $fileName;
     }

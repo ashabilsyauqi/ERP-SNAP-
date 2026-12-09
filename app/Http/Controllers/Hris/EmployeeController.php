@@ -48,20 +48,20 @@ class EmployeeController extends Controller
 
         $employees = $query->get();
 
-        // Hitung ringkasan KPI untuk scope cabang yang dipilih
+        // Hitung ringkasan KPI secara ringan (tanpa menarik ulang kolom face_descriptors JSON berat)
         $baseScope = Employee::query();
         if ($selectedBranchId !== 'all' && $selectedBranchId !== '') {
             $baseScope->where('branch_id', $selectedBranchId);
         } elseif (!$isOwnerOrSuper) {
             $baseScope->where('branch_id', $user->branch_id);
         }
-        $allScoped = $baseScope->get();
+        $kpiRows = $baseScope->selectRaw('is_active, CASE WHEN face_descriptors IS NOT NULL AND face_descriptors != "" AND face_descriptors != "[]" THEN 1 ELSE 0 END as has_face')->get();
 
         $summary = [
-            'total' => $allScoped->count(),
-            'active' => $allScoped->where('is_active', true)->count(),
-            'face_ready' => $allScoped->filter(fn ($e) => $e->has_face_registered)->count(),
-            'face_missing' => $allScoped->filter(fn ($e) => !$e->has_face_registered && $e->is_active)->count(),
+            'total' => $kpiRows->count(),
+            'active' => $kpiRows->where('is_active', true)->count(),
+            'face_ready' => $kpiRows->where('has_face', 1)->count(),
+            'face_missing' => $kpiRows->filter(fn ($r) => (int) $r->has_face === 0 && (bool) $r->is_active)->count(),
         ];
 
         $erpUsers = User::when(!$isOwnerOrSuper, fn ($q) => $q->where('branch_id', $user->branch_id))
@@ -271,6 +271,9 @@ class EmployeeController extends Controller
             if ($binary !== false && strlen($binary) > 500) {
                 $newPath = 'hris/faces/emp_' . $employee->id . '_' . time() . '.' . $ext;
                 Storage::disk('public')->put($newPath, $binary);
+                $fullDiskPath = Storage::disk('public')->path($newPath);
+                @chmod(dirname($fullDiskPath), 0755);
+                @chmod($fullDiskPath, 0644);
                 if ($photoPath && $photoPath !== $newPath && Storage::disk('public')->exists($photoPath)) {
                     Storage::disk('public')->delete($photoPath);
                 }

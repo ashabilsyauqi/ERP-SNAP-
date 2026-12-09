@@ -1,3 +1,13 @@
+<IfModule mod_headers.c>
+    # Cache immutable AI face recognition models & vendor JS for 1 year (browser + Cloudflare edge)
+    <FilesMatch "\.(bin|wasm)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+    <FilesMatch "(face-api\.js|weights_manifest\.json)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+</IfModule>
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes

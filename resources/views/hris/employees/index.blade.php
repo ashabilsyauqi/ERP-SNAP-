@@ -35,6 +35,17 @@
      @keydown.escape.window="closeAllModals()"
      id="main-view-wrapper" data-view-wrapper>
 
+    <!-- Toast Sukses / Info Non-Blocking (Zero Page Reload) -->
+    <template x-if="toastMsg">
+        <div class="mb-3 px-3.5 py-2.5 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-900 text-xs fw-semibold d-flex align-items-center justify-content-between shadow-sm">
+            <div class="d-flex align-items-center gap-2">
+                <i class="fa-solid fa-circle-check text-emerald-600 fs-5"></i>
+                <span x-text="toastMsg"></span>
+            </div>
+            <button type="button" @click="toastMsg = ''" class="btn-close btn-sm"></button>
+        </div>
+    </template>
+
     <!-- 4 Odoo Enterprise Stat Cards -->
     <div class="d-flex align-items-center gap-2 mb-3 overflow-x-auto pb-1">
         <div class="o_stat_button bg-white shadow-sm">
@@ -54,14 +65,14 @@
         <div class="o_stat_button bg-white shadow-sm">
             <i class="fa-solid fa-face-smile text-teal-600 fs-5"></i>
             <div>
-                <div class="o_stat_value text-teal-700 text-nowrap">{{ number_format($summary['face_ready']) }} Terdaftar</div>
+                <div class="o_stat_value text-teal-700 text-nowrap" x-text="`${kpiFaceReady.toLocaleString('id-ID')} Terdaftar`">{{ number_format($summary['face_ready']) }} Terdaftar</div>
                 <div class="o_stat_text text-nowrap">Biometrik Wajah Siap</div>
             </div>
         </div>
         <div class="o_stat_button bg-white shadow-sm">
             <i class="fa-solid fa-face-meh-blank text-amber-500 fs-5"></i>
             <div>
-                <div class="o_stat_value text-amber-700 text-nowrap">{{ number_format($summary['face_missing']) }} Belum</div>
+                <div class="o_stat_value text-amber-700 text-nowrap" x-text="`${kpiFaceMissing.toLocaleString('id-ID')} Belum`">{{ number_format($summary['face_missing']) }} Belum</div>
                 <div class="o_stat_text text-nowrap">Perlu Daftar Wajah</div>
             </div>
         </div>
@@ -125,18 +136,20 @@
                                 'sample_count' => count($emp->face_descriptors_array),
                             ];
                         @endphp
-                        <tr class="search-row">
+                        <tr class="search-row" data-emp-row="{{ $emp->id }}">
                             <td class="ps-3 text-center text-slate-500 font-mono text-xs fw-semibold text-nowrap">{{ $idx + 1 }}</td>
                             <td class="text-nowrap">
                                 <div class="d-flex align-items-center gap-2.5">
-                                    @if($emp->face_photo_url)
-                                        <img src="{{ $emp->face_photo_url }}" alt="{{ $emp->full_name }}"
-                                             class="rounded-circle border border-slate-200 object-cover flex-shrink-0" style="width: 36px; height: 36px;">
-                                    @else
-                                        <div class="rounded-circle bg-slate-100 text-slate-500 border border-slate-200 d-flex align-items-center justify-content-center fw-bold text-xs flex-shrink-0" style="width: 36px; height: 36px;">
-                                            {{ strtoupper(substr($emp->full_name, 0, 2)) }}
-                                        </div>
-                                    @endif
+                                    <div class="emp-avatar-slot flex-shrink-0">
+                                        @if($emp->face_photo_url)
+                                            <img src="{{ $emp->face_photo_url }}" alt="{{ $emp->full_name }}" loading="lazy" decoding="async"
+                                                 class="rounded-circle border border-slate-200 object-cover" style="width: 36px; height: 36px;">
+                                        @else
+                                            <div class="rounded-circle bg-slate-100 text-slate-500 border border-slate-200 d-flex align-items-center justify-content-center fw-bold text-xs" style="width: 36px; height: 36px;">
+                                                {{ strtoupper(substr($emp->full_name, 0, 2)) }}
+                                            </div>
+                                        @endif
+                                    </div>
                                     <div>
                                         <div class="fw-bold text-slate-800">{{ $emp->full_name }}</div>
                                         <div class="text-[10px] text-slate-400 font-mono">
@@ -165,7 +178,7 @@
                                     </span>
                                 @endif
                             </td>
-                            <td class="text-center text-nowrap">
+                            <td class="text-center text-nowrap emp-face-status-slot">
                                 @if($emp->has_face_registered)
                                     <span class="badge bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] fw-semibold px-2 py-1">
                                         <i class="fa-solid fa-circle-check me-1"></i>Terdaftar ({{ count($emp->face_descriptors_array) }} sampel)
@@ -183,9 +196,9 @@
                                 <div class="d-inline-flex align-items-center gap-1.5 flex-nowrap">
                                     <button type="button"
                                             @click='openFaceModal(@json($empJson))'
-                                            class="btn btn-xs rounded-md fw-semibold text-[11px] px-2.5 py-1 border text-nowrap {{ $emp->has_face_registered ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100' : 'border-primary bg-primary text-white' }}">
+                                            class="emp-face-btn btn btn-xs rounded-md fw-semibold text-[11px] px-2.5 py-1 border text-nowrap {{ $emp->has_face_registered ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100' : 'border-primary bg-primary text-white' }}">
                                         <i class="fa-solid fa-camera me-1"></i>
-                                        {{ $emp->has_face_registered ? 'Update Wajah' : 'Daftar Wajah' }}
+                                        <span class="emp-face-btn-label">{{ $emp->has_face_registered ? 'Update Wajah' : 'Daftar Wajah' }}</span>
                                     </button>
                                     <button type="button"
                                             @click='openEditModal(@json($empJson))'
@@ -348,10 +361,10 @@
         </div>
     </div>
 
-    <!-- Modal Registrasi Wajah (Face Enrollment via Webcam / Foto) -->
+    <!-- Modal Registrasi Wajah (Face Enrollment via Webcam / Foto — GPU-Light, Zero Backdrop Blur) -->
     <div x-show="faceModalOpen" x-cloak
          class="fixed inset-0 z-50 flex items-center justify-center p-4"
-         style="background-color: rgba(15,23,42,0.65); backdrop-filter: blur(2px);"
+         style="background-color: rgba(15,23,42,0.72);"
          @click.self="closeFaceModal()">
         <div class="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden max-h-[92vh] flex flex-col" @click.stop>
             <div class="px-4 py-3 bg-slate-900 text-white d-flex align-items-center justify-content-between">
@@ -438,10 +451,34 @@
     </div>
 </div>
 
-<script src="{{ asset('vendor/face-api/face-api.js') }}"></script>
 <script>
+// Lazy loader face-api.js + cache global agar tidak memblokir render halaman & tidak reload ulang antar modal
+window.__snaprintFaceScriptPromise = window.__snaprintFaceScriptPromise || null;
+window.__snaprintFaceModelsPromise = window.__snaprintFaceModelsPromise || null;
+
+function loadFaceApiScript() {
+    if (typeof window.faceapi !== 'undefined') return Promise.resolve();
+    if (window.__snaprintFaceScriptPromise) return window.__snaprintFaceScriptPromise;
+    window.__snaprintFaceScriptPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = '{{ asset('vendor/face-api/face-api.js') }}';
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => {
+            window.__snaprintFaceScriptPromise = null;
+            reject(new Error('Gagal mengunduh face-api.js. Cek koneksi lalu coba lagi.'));
+        };
+        document.head.appendChild(s);
+    });
+    return window.__snaprintFaceScriptPromise;
+}
+
 function hrisEmployeesApp() {
     return {
+        toastMsg: '',
+        kpiFaceReady: {{ (int) $summary['face_ready'] }},
+        kpiFaceMissing: {{ (int) $summary['face_missing'] }},
+
         formModalOpen: false,
         isEditing: false,
         formAction: '{{ route('hris.employees.store') }}',
@@ -463,14 +500,13 @@ function hrisEmployeesApp() {
             is_active: true,
         },
 
-        // Face enrollment state
+        // Face enrollment state (Ringan & Instant)
         faceModalOpen: false,
         faceTarget: null,
         modelsLoaded: false,
-        detectorEngine: 'ssd',
         cameraReady: false,
         cameraError: '',
-        statusText: 'Memuat AI Face Recognition...',
+        statusText: 'Menyiapkan AI Face Recognition...',
         capturing: false,
         savingFace: false,
         mediaStream: null,
@@ -542,9 +578,10 @@ function hrisEmployeesApp() {
             this.faceModalOpen = true;
 
             await this.$nextTick();
+            // Jalankan kamera dulu (ringan & cepat) paralel dengan lazy-load model AI ringan
             await Promise.all([
-                this.ensureModelsLoaded(),
                 this.startCamera(),
+                this.ensureModelsLoaded(),
             ]);
         },
 
@@ -554,34 +591,27 @@ function hrisEmployeesApp() {
         },
 
         async ensureModelsLoaded() {
-            if (typeof window.faceapi === 'undefined') {
-                this.statusText = 'Gagal memuat face-api.js! Silakan refresh halaman (Ctrl+F5).';
-                return;
-            }
             if (this.modelsLoaded) {
-                this.statusText = 'AI HD siap! Posisikan 1 wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
+                this.statusText = 'AI Cepat siap! Posisikan 1 wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
                 return;
             }
             try {
-                this.statusText = 'Memuat model deteksi wajah HD (offline/lokal)...';
-                const modelUrl = '{{ asset('vendor/face-api/models') }}';
-                try {
-                    await Promise.all([
-                        faceapi.nets.ssdMobilenetv1.loadFromUri(modelUrl),
+                this.statusText = 'Memuat modul AI ringan (disimpan di cache browser)...';
+                await loadFaceApiScript();
+                if (!window.__snaprintFaceModelsPromise) {
+                    const modelUrl = '{{ asset('vendor/face-api/models') }}';
+                    window.__snaprintFaceModelsPromise = Promise.all([
+                        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
                         faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
                         faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
-                    ]);
-                    this.detectorEngine = 'ssd';
-                } catch (_) {
-                    await Promise.all([
-                        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
-                        faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
-                        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
-                    ]);
-                    this.detectorEngine = 'tiny';
+                    ]).catch(err => {
+                        window.__snaprintFaceModelsPromise = null;
+                        throw err;
+                    });
                 }
+                await window.__snaprintFaceModelsPromise;
                 this.modelsLoaded = true;
-                this.statusText = 'AI HD siap! Posisikan 1 wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
+                this.statusText = 'AI Cepat siap! Posisikan 1 wajah lurus di kamera lalu klik Ambil Foto Wajah (1-3 sampel).';
             } catch (e) {
                 this.statusText = 'Gagal memuat model AI wajah: ' + e.message;
             }
@@ -596,7 +626,9 @@ function hrisEmployeesApp() {
                 return;
             }
 
+            // Stream ringan 640x480 @ 15fps -> anti delay & hemat GPU/RAM
             const constraintCandidates = [
+                { video: { width: { ideal: 640, max: 800 }, height: { ideal: 480, max: 600 }, frameRate: { ideal: 15, max: 24 }, facingMode: 'user' }, audio: false },
                 { video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false },
                 { video: { facingMode: 'user' }, audio: false },
                 { video: true, audio: false },
@@ -645,6 +677,10 @@ function hrisEmployeesApp() {
                 } catch (_) {}
                 this.mediaStream = null;
             }
+            const video = document.getElementById('enrollVideo');
+            if (video) {
+                video.srcObject = null;
+            }
             const overlay = document.getElementById('enrollOverlay');
             if (overlay) {
                 overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
@@ -653,18 +689,20 @@ function hrisEmployeesApp() {
         },
 
         async detectFacesOnSource(source) {
-            if (this.detectorEngine === 'ssd') {
-                const opts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 });
-                return await faceapi
-                    .detectAllFaces(source, opts)
+            // Pass 1: TinyFaceDetector 320px (~40ms, sangat ringan & akurat dengan Full 68 Landmarks)
+            let dets = await faceapi
+                .detectAllFaces(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 }))
+                .withFaceLandmarks()
+                .withFaceDescriptors();
+
+            // Pass 2 (fallback ringan hanya jika Pass 1 kosong, misal posisi agak jauh)
+            if (!dets || dets.length === 0) {
+                dets = await faceapi
+                    .detectAllFaces(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.30 }))
                     .withFaceLandmarks()
                     .withFaceDescriptors();
             }
-            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
-            return await faceapi
-                .detectAllFaces(source, opts)
-                .withFaceLandmarks(true)
-                .withFaceDescriptors();
+            return dets || [];
         },
 
         filterForegroundFaces(detections) {
@@ -674,19 +712,35 @@ function hrisEmployeesApp() {
             return sorted.filter(d => d.detection.box.width >= primaryWidth * 0.48);
         },
 
+        makeCompressedThumb(sourceCanvas, maxSide = 320, quality = 0.78) {
+            const sw = sourceCanvas.width || 640;
+            const sh = sourceCanvas.height || 480;
+            const scale = Math.min(1, maxSide / Math.max(sw, sh));
+            const c = document.createElement('canvas');
+            c.width = Math.max(120, Math.round(sw * scale));
+            c.height = Math.max(90, Math.round(sh * scale));
+            c.getContext('2d').drawImage(sourceCanvas, 0, 0, c.width, c.height);
+            return c.toDataURL('image/jpeg', quality);
+        },
+
         async captureFaceSample() {
-            if (!this.modelsLoaded || !this.cameraReady) return;
+            if (!this.modelsLoaded || !this.cameraReady || this.capturing) return;
             const video = document.getElementById('enrollVideo');
             if (!video || video.readyState < 2 || !video.videoWidth) {
                 this.statusText = 'Kamera belum mengirim gambar. Klik Coba Aktifkan Kamera.';
                 return;
             }
             this.capturing = true;
-            this.statusText = 'Mengekstrak 128 titik biometrik wajah HD...';
+            this.statusText = 'Mengekstrak 128 titik biometrik wajah...';
+            // Beri 1 frame UI agar spinner tombol langsung tampil sebelum inferensi
+            await new Promise(r => setTimeout(r, 16));
             try {
+                const vw = video.videoWidth || 640;
+                const vh = video.videoHeight || 480;
+                const scale = Math.min(1, 480 / vw);
                 const snapCanvas = document.createElement('canvas');
-                snapCanvas.width = video.videoWidth || 640;
-                snapCanvas.height = video.videoHeight || 480;
+                snapCanvas.width = Math.round(vw * scale);
+                snapCanvas.height = Math.round(vh * scale);
                 snapCanvas.getContext('2d').drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
 
                 const rawDetections = await this.detectFacesOnSource(snapCanvas);
@@ -715,8 +769,8 @@ function hrisEmployeesApp() {
                 }
 
                 this.capturedDescriptors.push(Array.from(result.descriptor));
-                this.capturedPreviews.push(snapCanvas.toDataURL('image/jpeg', 0.85));
-                this.statusText = `Sampel #${this.capturedDescriptors.length} berhasil diambil! Anda bisa langsung Simpan atau tambah hingga 3 sampel (lurus, sedikit kiri, sedikit kanan).`;
+                this.capturedPreviews.push(this.makeCompressedThumb(snapCanvas, 320, 0.78));
+                this.statusText = `Sampel #${this.capturedDescriptors.length} berhasil diambil! Klik Simpan atau tambah hingga 3 sampel.`;
             } catch (e) {
                 this.statusText = 'Gagal memproses wajah: ' + e.message;
             } finally {
@@ -728,10 +782,18 @@ function hrisEmployeesApp() {
             const file = evt.target.files[0];
             if (!file || !this.modelsLoaded) return;
             this.capturing = true;
-            this.statusText = 'Menganalisis wajah HD dari foto yang diunggah...';
+            this.statusText = 'Menganalisis wajah dari foto yang diunggah...';
             try {
                 const img = await faceapi.bufferToImage(file);
-                const rawDetections = await this.detectFacesOnSource(img);
+                // Kecilkan foto besar HP (misal 4000x3000) agar proses cepat & tidak makan RAM
+                const c = document.createElement('canvas');
+                const maxSide = 640;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                c.width = Math.round(img.width * scale);
+                c.height = Math.round(img.height * scale);
+                c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+
+                const rawDetections = await this.detectFacesOnSource(c);
                 const foreground = this.filterForegroundFaces(rawDetections);
 
                 if (foreground.length === 0) {
@@ -743,15 +805,8 @@ function hrisEmployeesApp() {
                     return;
                 }
 
-                const c = document.createElement('canvas');
-                const maxSide = 480;
-                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-                c.width = Math.round(img.width * scale);
-                c.height = Math.round(img.height * scale);
-                c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-
                 this.capturedDescriptors.push(Array.from(foreground[0].descriptor));
-                this.capturedPreviews.push(c.toDataURL('image/jpeg', 0.85));
+                this.capturedPreviews.push(this.makeCompressedThumb(c, 320, 0.78));
                 this.statusText = `Wajah dari foto berhasil diekstrak! Klik Simpan Biometrik Wajah.`;
             } catch (e) {
                 this.statusText = 'Gagal membaca foto: ' + e.message;
@@ -767,13 +822,48 @@ function hrisEmployeesApp() {
             this.statusText = 'Sampel direset. Silakan ambil ulang foto wajah.';
         },
 
+        updateEmployeeRowInPlace(empData, wasRegistered, isActive) {
+            const row = document.querySelector(`tr[data-emp-row="${empData.id}"]`);
+            if (row) {
+                const avatarSlot = row.querySelector('.emp-avatar-slot');
+                if (avatarSlot && empData.face_photo_url) {
+                    avatarSlot.innerHTML = `<img src="${empData.face_photo_url}" alt="" loading="lazy" decoding="async" class="rounded-circle border border-slate-200 object-cover" style="width: 36px; height: 36px;">`;
+                }
+                const statusSlot = row.querySelector('.emp-face-status-slot');
+                if (statusSlot) {
+                    statusSlot.innerHTML = `<span class="badge bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] fw-semibold px-2 py-1"><i class="fa-solid fa-circle-check me-1"></i>Terdaftar (${empData.sample_count} sampel)</span>`
+                        + (empData.face_registered_at ? `<div class="text-[10px] text-slate-400 mt-0.5">${empData.face_registered_at}</div>` : '');
+                }
+                const btn = row.querySelector('.emp-face-btn');
+                if (btn) {
+                    btn.classList.remove('border-primary', 'bg-primary', 'text-white');
+                    btn.classList.add('border-teal-200', 'bg-teal-50', 'text-teal-800');
+                    const lbl = btn.querySelector('.emp-face-btn-label');
+                    if (lbl) lbl.textContent = 'Update Wajah';
+                }
+            }
+            if (!wasRegistered) {
+                this.kpiFaceReady += 1;
+                if (isActive && this.kpiFaceMissing > 0) {
+                    this.kpiFaceMissing -= 1;
+                }
+            }
+        },
+
         async saveFaceToServer() {
-            if (!this.faceTarget || this.capturedDescriptors.length === 0) return;
+            if (!this.faceTarget || this.capturedDescriptors.length === 0 || this.savingFace) return;
             this.savingFace = true;
             this.statusText = 'Menyimpan biometrik wajah ke server...';
+
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 20000);
+            const wasRegistered = Number(this.faceTarget.sample_count || 0) > 0;
+            const isActive = Boolean(this.faceTarget.is_active);
+
             try {
                 const res = await fetch('{{ url('/hris/karyawan') }}/' + this.faceTarget.id + '/register-face', {
                     method: 'POST',
+                    signal: controller.signal,
                     headers: {
                         'Content-Type': 'application/json',
                         'Accept': 'application/json',
@@ -786,14 +876,22 @@ function hrisEmployeesApp() {
                 });
                 const data = await res.json();
                 if (res.ok && data.success) {
-                    alert(data.message);
-                    window.location.reload();
+                    // Update baris tabel langsung TANPA reload halaman (AI tetap warm di RAM!)
+                    if (data.employee) {
+                        this.faceTarget.sample_count = data.employee.sample_count;
+                        this.updateEmployeeRowInPlace(data.employee, wasRegistered, isActive);
+                    }
+                    this.toastMsg = data.message;
+                    this.closeFaceModal();
                 } else {
                     this.statusText = data.message || 'Gagal menyimpan wajah.';
                 }
             } catch (e) {
-                this.statusText = 'Error koneksi saat menyimpan wajah: ' + e.message;
+                this.statusText = e.name === 'AbortError'
+                    ? 'Koneksi ke server lambat/timeout (20 detik). Klik Simpan sekali lagi.'
+                    : 'Error koneksi saat menyimpan wajah: ' + e.message;
             } finally {
+                clearTimeout(timeoutId);
                 this.savingFace = false;
             }
         }

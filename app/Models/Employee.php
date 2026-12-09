@@ -78,7 +78,11 @@ class Employee extends Model
         if (!$this->face_photo_path) {
             return null;
         }
-        return route('hris.media', ['path' => $this->face_photo_path]);
+        $cleanPath = ltrim($this->face_photo_path, '/');
+        if (is_file(public_path('storage/' . $cleanPath))) {
+            return asset('storage/' . $cleanPath);
+        }
+        return route('hris.media', ['path' => $cleanPath]);
     }
 
     public static function generateNextCode(): string
